@@ -1,4 +1,4 @@
-import { type Response, Router } from "express";
+import express, { type Response, Router } from "express";
 import type { Db } from "../db/client.js";
 import {
   activateEmployee,
@@ -55,7 +55,7 @@ export function employeesRouter(db: Db) {
     res.status(200).json(listEmployees(db));
   });
 
-  router.post("/employees", async (req, res) => {
+  router.post("/employees", express.json(), async (req, res) => {
     const input = parseNewEmployeeBody(req.body);
     if (!input) {
       res.status(400).json({ error: "Bad Request" });
@@ -86,7 +86,7 @@ export function employeesRouter(db: Db) {
     }
   });
 
-  router.patch("/employees/:id", (req, res) => {
+  router.patch("/employees/:id", express.json(), (req, res) => {
     const role = parseRoleBody(req.body);
     if (!role) {
       res.status(400).json({ error: "Bad Request" });
@@ -143,7 +143,7 @@ export function employeesRouter(db: Db) {
     res.status(204).end();
   });
 
-  router.post("/employees/:id/reset-password", async (req, res) => {
+  router.post("/employees/:id/reset-password", express.json(), async (req, res) => {
     const password = parsePasswordBody(req.body);
     if (password === null) {
       res.status(400).json({ error: "Bad Request" });

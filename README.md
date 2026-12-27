@@ -139,6 +139,8 @@ router.get("/items", openToStorekeepers, handler); // both Roles
 router.post("/items", handler); // Administrators only
 ```
 
+A route that reads a body needs `express.json()` after the markers and before its handler. The body is then parsed only after the checks, so a bad body does not hide a `403` or `404`.
+
 The rule covers routes (`router.get`, `router.post`, ...). Do not answer requests from `router.use` handlers: they are not checked.
 
 ### Temporary password

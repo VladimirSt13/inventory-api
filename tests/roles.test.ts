@@ -74,6 +74,45 @@ describe("Roles", () => {
     });
   });
 
+  describe("a body that is not valid JSON", () => {
+    const send = async (username: string, method: "post" | "patch", path: string) =>
+      request(app)
+        [method](path)
+        .set("Authorization", await logIn(app, username))
+        .set("Content-Type", "application/json")
+        .send("{not json");
+
+    it.each(["alice", "bob"])("does not hide that a route is unknown (%s)", async (username) => {
+      const res = await send(username, "post", "/does-not-exist");
+
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ error: "Not Found" });
+    });
+
+    it.each([
+      ["post", "/employees"],
+      ["patch", "/employees/1"],
+      ["post", "/employees/1/reset-password"],
+    ] as const)("does not hide from a Storekeeper that %s %s is forbidden", async (method, path) => {
+      const res = await send("bob", method, path);
+
+      expect(res.status).toBe(403);
+      expect(res.body).toEqual({ error: "Forbidden" });
+    });
+
+    it.each([
+      ["post", "/employees"],
+      ["patch", "/employees/1"],
+      ["post", "/employees/1/reset-password"],
+      ["post", "/auth/change-password"],
+    ] as const)("returns 400 to an Administrator on %s %s", async (method, path) => {
+      const res = await send("alice", method, path);
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: "Bad Request" });
+    });
+  });
+
   describe("GET /employees", () => {
     it("returns all Employees to an Administrator, Deactivated Employees included", async () => {
       const { id: carolId } = await createEmployee(db, {

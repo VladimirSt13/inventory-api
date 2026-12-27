@@ -106,7 +106,7 @@ export function authRouter(db: Db, sessions: Sessions) {
     res.status(204).end();
   });
 
-  router.post("/auth/change-password", openToStorekeepers, openWithTemporaryPassword, async (req, res) => {
+  router.post("/auth/change-password", openToStorekeepers, openWithTemporaryPassword, express.json(), async (req, res) => {
     const body = parseChangePasswordBody(req.body);
     if (!body) {
       res.status(400).json({ error: "Bad Request" });
