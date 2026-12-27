@@ -92,6 +92,10 @@ curl -X POST http://localhost:3000/auth/login \
 
 - `200 {accessToken, accessTokenExpiresAt, refreshToken, refreshTokenExpiresAt, passwordChangeRequired}`. The access token is valid for 15 minutes. The refresh token is valid for 7 days. The times are ISO 8601 strings in UTC.
 - `401 {"error":"Invalid credentials"}`: wrong username or wrong password. The answer is the same for both.
+- `429 {"error":"Too Many Requests"}`: 5 logins with a password failed for this username in the last 15 minutes. Until fewer than 5 failures are left in that window, login with a password is blocked for the username, even with the right password. Attempts during the block do not make it longer.
+  - The limit counts per username in any letter case, and also for usernames that do not exist. A successful login with a password clears the count.
+  - Login with a refresh token is not limited, and existing sessions keep working.
+  - The count is kept in memory, so it resets when the server restarts.
 - `400 {"error":"Bad Request"}`: the body is not JSON, has fields other than `username` and `password`, or a field is not a string.
 
 ### `POST /auth/login` with a refresh token
@@ -145,6 +149,7 @@ src/
   employees/              Employee module: username and password rules, password hashing
   sessions/session.ts     Session module: sessions, access and refresh tokens
   auth/middleware.ts      Rejects requests without a valid access token
+  auth/login-rate-limiter.ts  Counts failed logins with a password per username
   routes/health.ts        GET /health
   routes/auth.ts          POST /auth/login, GET /auth/me, POST /auth/logout
   cli/employee-create.ts  CLI command employee:create

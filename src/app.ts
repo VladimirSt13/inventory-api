@@ -1,4 +1,5 @@
 import express, { type ErrorRequestHandler } from "express";
+import { createLoginRateLimiter } from "./auth/login-rate-limiter.js";
 import { authenticate } from "./auth/middleware.js";
 import type { Db } from "./db/client.js";
 import { authRouter, loginRouter } from "./routes/auth.js";
@@ -16,7 +17,7 @@ export function createApp(db: Db, config: AppConfig) {
 
   // Public routes. Everything mounted after `authenticate` needs an access token.
   app.use(healthRouter(db));
-  app.use(loginRouter(db, sessions));
+  app.use(loginRouter(db, sessions, createLoginRateLimiter()));
 
   app.use(authenticate(sessions));
   app.use(express.json());
