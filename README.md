@@ -118,6 +118,7 @@ Only `GET /health` and `POST /auth/login` work without authentication. Every oth
 
 - No, invalid or expired access token: `401 {"error":"Unauthorized"}`.
 - Unknown route with a valid access token: `404 {"error":"Not Found"}`.
+- A request that cannot be read, for example a body that is not valid JSON or is over 100 kB, or a path that cannot be decoded: `400 {"error":"Bad Request"}`.
 - Unexpected errors: `500 {"error":"Internal Server Error"}`.
 
 ### Roles

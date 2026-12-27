@@ -35,8 +35,9 @@ export function createApp(db: Db, config: AppConfig) {
   app.use(protectedRoutes);
 
   const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
-    // A body that is not valid JSON is a client error.
-    if (err?.type === "entity.parse.failed") {
+    // Express gives client errors a 4xx status: a body that is not valid JSON or is too
+    // large, a path that cannot be decoded.
+    if (err?.status >= 400 && err?.status < 500) {
       res.status(400).json({ error: "Bad Request" });
       return;
     }
