@@ -290,7 +290,7 @@ curl -X POST http://localhost:3000/employees/2/deactivate -H "Authorization: Bea
 - `204` without a body. The Employee cannot log in, either with the password or with a refresh token. Access tokens that were already issued stay valid until they expire (at most 15 minutes). A repeated call also gives `204`.
 - `404 {"error":"Not Found"}`: no Employee has this id.
 - `409 {"error":"Cannot deactivate self"}`: the id is your own.
-- `409 {"error":"Cannot remove last Administrator"}`: the Employee is the last active Administrator. This can happen only when your own account was deactivated or lost the Role Administrator, and your access token has not expired yet.
+- `409 {"error":"Cannot remove last Administrator"}`: the Employee is the last active Administrator. This can happen only when you were deactivated or lost the Role Administrator, and your access token has not expired yet.
 - `401 {"error":"Unauthorized"}`: no, invalid or expired access token.
 - `403 {"error":"Forbidden"}`: the signed-in Employee is a Storekeeper.
 
@@ -344,13 +344,14 @@ src/
   auth/middleware.ts      Rejects requests without a valid access token
   auth/login-rate-limiter.ts  Counts failed logins with a password per username
   auth/authorization.ts   Checks the Role and the temporary password on every route; markers
+  routes/request-body.ts  Checks the fields of a request body
   routes/health.ts        GET /health
   routes/auth.ts          POST /auth/login, GET /auth/me, POST /auth/logout, POST /auth/change-password
   routes/employees.ts     GET and POST /employees, PATCH /employees/:id, POST /employees/:id/deactivate, /activate and /reset-password
   cli/employee-create.ts  CLI command employee:create
   cli/employee-deactivate.ts  CLI command employee:deactivate
   cli/employee-reset-password.ts  CLI command employee:reset-password
-  cli/shared.ts           Hidden password prompt and error messages for the CLI commands
+  cli/shared.ts           Username argument, hidden password prompt and error messages for the CLI commands
 tests/              Tests; they use an in-memory database, or a temporary file to test locks
 drizzle/            Generated migrations
 docs/agents/        Configuration for the agent skills

@@ -1,7 +1,7 @@
 // CLI: reset the password of an Employee to a temporary one and end all their sessions.
 // Usage: npm run employee:reset-password -- <username>
 import { createDb } from "../db/client.js";
-import { findEmployeeByUsername, resetPassword } from "../employees/employee.js";
+import { findEmployeeByUsername, resetPassword, unknownUsername } from "../employees/employee.js";
 import { askNewPassword, fail, failWith, parseUsername } from "./shared.js";
 
 async function main() {
@@ -12,7 +12,7 @@ async function main() {
   try {
     // Before the prompt, so that nobody types a password for a misspelled username.
     const employee = findEmployeeByUsername(db, username);
-    if (!employee) fail(`There is no Employee with the username "${username}".`);
+    if (!employee) throw unknownUsername(username);
 
     const password = await askNewPassword("New temporary password: ");
     await resetPassword(db, employee.id, password);

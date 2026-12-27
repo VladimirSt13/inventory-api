@@ -65,8 +65,12 @@ export function validateUsername(username: string): void {
   }
 }
 
+export function isRole(value: unknown): value is Role {
+  return value === "administrator" || value === "storekeeper";
+}
+
 export function validateRole(role: string): asserts role is Role {
-  if (role !== "administrator" && role !== "storekeeper") {
+  if (!isRole(role)) {
     throw new EmployeeError("Role must be 'administrator' or 'storekeeper'.");
   }
 }
@@ -158,7 +162,7 @@ export function listEmployees(db: Db) {
  * Reads the Employee whose password was verified. Returns null if the Employee has been
  * deactivated or the password has changed since then.
  */
-export type VerifiedEmployee = () => Employee | null;
+export type ReadVerifiedEmployee = () => Employee | null;
 
 /**
  * Returns null if the username and password do not match. A Deactivated Employee also gets
@@ -172,7 +176,7 @@ export async function verifyCredentials(
   db: Db,
   username: string,
   password: string,
-): Promise<VerifiedEmployee | null> {
+): Promise<ReadVerifiedEmployee | null> {
   const row = findByUsername(db, username);
   if (!row) {
     await verifyPassword(password, DUMMY_HASH);
@@ -333,6 +337,6 @@ export function activateEmployee(db: Db, username: string): Employee {
   return toEmployee(row);
 }
 
-function unknownUsername(username: string): EmployeeError {
+export function unknownUsername(username: string): EmployeeError {
   return new EmployeeError(`There is no Employee with the username "${username}".`);
 }

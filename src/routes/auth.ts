@@ -4,44 +4,33 @@ import type { LoginRateLimiter } from "../auth/login-rate-limiter.js";
 import type { Db } from "../db/client.js";
 import { EmployeeError, findEmployeeById, verifyCredentials } from "../employees/employee.js";
 import type { Sessions } from "../sessions/session.js";
+import { hasExactKeys } from "./request-body.js";
 
 type LoginBody =
   | { kind: "password"; username: string; password: string }
   | { kind: "refreshToken"; refreshToken: string };
 
-function hasExactKeys(body: object, keys: string[]): boolean {
-  const actual = Object.keys(body);
-  return actual.length === keys.length && keys.every((k) => actual.includes(k));
-}
-
 /** The body must have exactly one of the two shapes, with string fields. */
 function parseLoginBody(body: unknown): LoginBody | null {
-  if (typeof body !== "object" || body === null || Array.isArray(body)) return null;
-  const b = body as Record<string, unknown>;
   if (
-    hasExactKeys(b, ["username", "password"]) &&
-    typeof b.username === "string" &&
-    typeof b.password === "string"
+    hasExactKeys(body, ["username", "password"]) &&
+    typeof body.username === "string" &&
+    typeof body.password === "string"
   ) {
-    return { kind: "password", username: b.username, password: b.password };
+    return { kind: "password", username: body.username, password: body.password };
   }
-  if (hasExactKeys(b, ["refreshToken"]) && typeof b.refreshToken === "string") {
-    return { kind: "refreshToken", refreshToken: b.refreshToken };
+  if (hasExactKeys(body, ["refreshToken"]) && typeof body.refreshToken === "string") {
+    return { kind: "refreshToken", refreshToken: body.refreshToken };
   }
   return null;
 }
 
 function parseChangePasswordBody(body: unknown) {
-  if (typeof body !== "object" || body === null || Array.isArray(body)) return null;
-  const { currentPassword, newPassword } = body as Record<string, unknown>;
-  if (
-    !hasExactKeys(body, ["currentPassword", "newPassword"]) ||
-    typeof currentPassword !== "string" ||
-    typeof newPassword !== "string"
-  ) {
-    return null;
-  }
-  return { currentPassword, newPassword };
+  if (!hasExactKeys(body, ["currentPassword", "newPassword"])) return null;
+  const { currentPassword, newPassword } = body;
+  return typeof currentPassword === "string" && typeof newPassword === "string"
+    ? { currentPassword, newPassword }
+    : null;
 }
 
 /** POST /auth/login: public. */
