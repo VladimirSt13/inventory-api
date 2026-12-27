@@ -145,12 +145,34 @@ describe("POST /employees/:id/reset-password", () => {
     expect(login.body.passwordChangeRequired).toBe(true);
   });
 
-  it("does not clear the failed logins of the Employee", async () => {
+  it("lets an Employee who is blocked after failed attempts log in and change the password", async () => {
     const authorization = await authorizationOf("alice");
-    for (let i = 0; i < 5; i++) await logIn("bob", "wrong password");
+    const change = (accessToken: string, currentPassword: string) =>
+      request(app)
+        .post("/auth/change-password")
+        .set("Authorization", `Bearer ${accessToken}`)
+        .send({ currentPassword, newPassword: "battery staple" });
+    const { accessToken } = (await logIn("bob")).body;
+    for (let i = 0; i < 5; i++) {
+      await change(accessToken, "wrong password");
+      await logIn("bob", "wrong password");
+    }
+    expect((await change(accessToken, PASSWORD)).status).toBe(429);
+    expect((await logIn("bob")).status).toBe(429);
 
     await reset(authorization, bobId, { password: TEMPORARY_PASSWORD });
 
-    expect((await logIn("bob", TEMPORARY_PASSWORD)).status).toBe(429);
+    const login = await logIn("bob", TEMPORARY_PASSWORD);
+    expect(login.status).toBe(200);
+    expect((await change(login.body.accessToken, TEMPORARY_PASSWORD)).status).toBe(200);
+  });
+
+  it("keeps the block if the reset is refused", async () => {
+    const authorization = await authorizationOf("alice");
+    for (let i = 0; i < 5; i++) await logIn("bob", "wrong password");
+
+    expect((await reset(authorization, bobId, { password: "short" })).status).toBe(400);
+
+    expect((await logIn("bob")).status).toBe(429);
   });
 });

@@ -32,7 +32,7 @@ export function createApp(db: Db, config: AppConfig) {
   const protectedRoutes = Router();
   protectedRoutes.use(authenticate(sessions));
   protectedRoutes.use(authRouter(db, sessions, changePasswordLimiter));
-  protectedRoutes.use(employeesRouter(db));
+  protectedRoutes.use(employeesRouter(db, { loginLimiter, changePasswordLimiter }));
   protectedRoutes.use((_req, res) => {
     res.status(404).json({ error: "Not Found" });
   });

@@ -100,7 +100,7 @@ Use it for an Employee who forgot the password. The command asks for the new pas
 - Password: at least 8 characters.
 - Access tokens that were already issued stay valid until they expire (at most 15 minutes).
 - A Deactivated Employee stays deactivated.
-- A reset does not clear failed logins. If login is blocked with `429`, the Employee waits up to 15 minutes, or you restart the server.
+- Unlike a reset through the API, this reset does not clear failed logins, because the server counts them in its memory. If login is blocked with `429`, the Employee waits up to 15 minutes, or you restart the server.
 - The username works in any letter case. For an unknown username or invalid input, the command prints an error message and exits with code 1.
 
 ## API
@@ -329,7 +329,7 @@ curl -X POST http://localhost:3000/employees/2/reset-password \
 
 A Deactivated Employee stays deactivated. The new password works after [activation](#post-employeesidactivate).
 
-A reset does not clear failed logins. If login is blocked with `429`, the block stays, also for the new password: the Employee waits up to 15 minutes.
+A reset clears the failed attempts of the Employee. If login or a change of password was blocked with `429`, the Employee can use the new password at once.
 
 You can reset your own password. Your sessions end too, the current one included: your refresh token stops working, and your access token works until it expires. Log in with the new password and change it. To change your own password without this, use [`POST /auth/change-password`](#post-authchange-password).
 

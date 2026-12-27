@@ -1,4 +1,5 @@
 import express, { type Response, Router } from "express";
+import type { PasswordAttemptLimiter } from "../auth/password-attempt-limiter.js";
 import type { Db } from "../db/client.js";
 import {
   activateEmployee,
@@ -53,7 +54,10 @@ function toResponseBody({ id, username, role, active }: Employee) {
 }
 
 /** Management of Employees. No route is marked, so all are for Administrators only. */
-export function employeesRouter(db: Db) {
+export function employeesRouter(
+  db: Db,
+  limiters: { loginLimiter: PasswordAttemptLimiter; changePasswordLimiter: PasswordAttemptLimiter },
+) {
   const router = Router();
 
   router.get("/employees", (_req, res) => {
@@ -154,6 +158,9 @@ export function employeesRouter(db: Db) {
       res.status(400).json({ error: "Bad Request" });
       return;
     }
+    // The failures were about the old password; the Employee must be able to use the new one.
+    limiters.loginLimiter.clear(employee.username);
+    limiters.changePasswordLimiter.clear(String(employee.id));
     res.status(204).end();
   });
 
