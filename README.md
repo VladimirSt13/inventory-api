@@ -133,6 +133,24 @@ curl -X POST http://localhost:3000/auth/logout -H "Authorization: Bearer <access
 
 Logout does not end access tokens that were already issued. They keep working until they expire, for at most 15 minutes. The client must delete its access token at logout.
 
+### `POST /auth/change-password`
+
+Changes the password of the signed-in Employee. Body: `{"currentPassword": "...", "newPassword": "..."}`.
+
+```sh
+curl -X POST http://localhost:3000/auth/change-password \
+  -H "Authorization: Bearer <accessToken>" \
+  -H "Content-Type: application/json" \
+  -d '{"currentPassword":"<password>","newPassword":"<new password>"}'
+```
+
+- `200` with the same fields as login. The current session continues with this new token pair, and its expiry moves as in a login with a refresh token. All other sessions of the Employee end: their refresh tokens give `401 {"error":"Invalid refresh token"}`.
+- `400 {"error":"Invalid current password"}`: the current password is wrong. The password does not change.
+- `400 {"error":"Bad Request"}`: the body is not JSON, has fields other than `currentPassword` and `newPassword`, a field is not a string, or the new password has fewer than 8 characters.
+- `401 {"error":"Unauthorized"}`: no, invalid or expired access token, or the session has already ended (for example after logout). The password does not change.
+
+The client must replace both stored tokens. The previous refresh token of the current session counts as used: if it is presented again, the whole session is revoked. Access tokens that were already issued, also in the other sessions, stay valid until they expire (at most 15 minutes).
+
 ## Project structure
 
 ```
@@ -146,7 +164,7 @@ src/
   sessions/session.ts     Session module: sessions, access and refresh tokens
   auth/middleware.ts      Rejects requests without a valid access token
   routes/health.ts        GET /health
-  routes/auth.ts          POST /auth/login, GET /auth/me, POST /auth/logout
+  routes/auth.ts          POST /auth/login, GET /auth/me, POST /auth/logout, POST /auth/change-password
   cli/employee-create.ts  CLI command employee:create
 tests/              Tests; each test file uses an in-memory database
 drizzle/            Generated migrations

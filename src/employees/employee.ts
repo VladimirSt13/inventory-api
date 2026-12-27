@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { employees } from "../db/schema.js";
 import { hashPassword, verifyPassword } from "./password.js";
@@ -117,5 +117,39 @@ export async function verifyCredentials(
     await verifyPassword(password, DUMMY_HASH);
     return null;
   }
-  return (await verifyPassword(password, row.passwordHash)) ? toEmployee(row) : null;
+  if (!(await verifyPassword(password, row.passwordHash))) return null;
+  // The password may have changed while this sign-in was hashing. Then the change has
+  // already ended the sessions of the Employee, and the old password must not start one.
+  const current = findByUsername(db, username);
+  return current?.passwordHash === row.passwordHash ? toEmployee(current) : null;
+}
+
+/**
+ * Checks the current password of an Employee and hashes the new one. Returns null if the
+ * current password is wrong, otherwise a function that saves the new password.
+ *
+ * Hashing is async and a database transaction is not, so the caller runs the returned
+ * function inside its transaction. It returns null, and saves nothing, if the password
+ * changed after the check.
+ */
+export async function prepareOwnPasswordChange(
+  db: Db,
+  employeeId: number,
+  currentPassword: string,
+  newPassword: string,
+): Promise<(() => Employee | null) | null> {
+  validatePassword(newPassword);
+  const row = db.select().from(employees).where(eq(employees.id, employeeId)).get();
+  if (!row || !(await verifyPassword(currentPassword, row.passwordHash))) return null;
+  const passwordHash = await hashPassword(newPassword);
+
+  return () => {
+    const updated = db
+      .update(employees)
+      .set({ passwordHash, passwordChangeRequired: false })
+      .where(and(eq(employees.id, employeeId), eq(employees.passwordHash, row.passwordHash)))
+      .returning()
+      .get();
+    return updated ? toEmployee(updated) : null;
+  };
 }

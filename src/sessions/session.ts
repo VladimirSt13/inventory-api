@@ -1,9 +1,14 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, ne } from "drizzle-orm";
 import { jwtVerify, SignJWT } from "jose";
 import type { Db } from "../db/client.js";
 import { refreshTokens, sessions } from "../db/schema.js";
-import { findEmployeeById, type Employee, type Role } from "../employees/employee.js";
+import {
+  findEmployeeById,
+  prepareOwnPasswordChange,
+  type Employee,
+  type Role,
+} from "../employees/employee.js";
 
 const ACCESS_TOKEN_LIFETIME_MS = 15 * 60 * 1000;
 const SESSION_IDLE_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
@@ -26,6 +31,32 @@ export type AccessClaims = {
   passwordChangeRequired: boolean;
 };
 
+export type ChangePasswordResult =
+  | { ok: true; pair: TokenPair }
+  | { ok: false; reason: "invalid current password" | "session ended" };
+
+/**
+ * Ends all sessions of an Employee, except the one in `exceptSessionId`. Access tokens
+ * that were already issued stay valid until they expire (ADR 0001).
+ */
+export function endAllSessions(
+  db: Db,
+  employeeId: number,
+  options: { exceptSessionId?: number } = {},
+): void {
+  const { exceptSessionId } = options;
+  db.update(sessions)
+    .set({ revokedAt: new Date() })
+    .where(
+      and(
+        eq(sessions.employeeId, employeeId),
+        isNull(sessions.revokedAt),
+        exceptSessionId === undefined ? undefined : ne(sessions.id, exceptSessionId),
+      ),
+    )
+    .run();
+}
+
 export function createSessions(db: Db, jwtSecret: string) {
   const key = new TextEncoder().encode(jwtSecret);
 
@@ -43,6 +74,29 @@ export function createSessions(db: Db, jwtSecret: string) {
       .setExpirationTime(expSeconds)
       .sign(key);
     return { token, expiresAt: new Date(expSeconds * 1000) };
+  }
+
+  /**
+   * Replaces the refresh token of a session that has not ended and moves its expiry.
+   * Run it inside a transaction.
+   */
+  function rotateRefreshToken(session: typeof sessions.$inferSelect, now: Date) {
+    const refreshToken = randomBytes(32).toString("base64url");
+    db.update(refreshTokens)
+      .set({ usedAt: now })
+      .where(and(eq(refreshTokens.sessionId, session.id), isNull(refreshTokens.usedAt)))
+      .run();
+    db.insert(refreshTokens)
+      .values({ sessionId: session.id, tokenHash: hashToken(refreshToken), issuedAt: now })
+      .run();
+    const expiresAt = new Date(
+      Math.min(
+        now.getTime() + SESSION_IDLE_LIFETIME_MS,
+        session.createdAt.getTime() + SESSION_MAX_LIFETIME_MS,
+      ),
+    );
+    db.update(sessions).set({ expiresAt }).where(eq(sessions.id, session.id)).run();
+    return { refreshToken, expiresAt };
   }
 
   return {
@@ -83,8 +137,6 @@ export function createSessions(db: Db, jwtSecret: string) {
      */
     async refresh(refreshToken: string): Promise<TokenPair | null> {
       const now = new Date();
-      const newRefreshToken = randomBytes(32).toString("base64url");
-
       const result = db.transaction((tx) => {
         const presented = tx
           .select()
@@ -102,21 +154,7 @@ export function createSessions(db: Db, jwtSecret: string) {
         const employee = findEmployeeById(db, session.employeeId);
         if (!employee) return null;
 
-        tx.update(refreshTokens)
-          .set({ usedAt: now })
-          .where(eq(refreshTokens.id, presented.id))
-          .run();
-        tx.insert(refreshTokens)
-          .values({ sessionId: session.id, tokenHash: hashToken(newRefreshToken), issuedAt: now })
-          .run();
-        const expiresAt = new Date(
-          Math.min(
-            now.getTime() + SESSION_IDLE_LIFETIME_MS,
-            session.createdAt.getTime() + SESSION_MAX_LIFETIME_MS,
-          ),
-        );
-        tx.update(sessions).set({ expiresAt }).where(eq(sessions.id, session.id)).run();
-        return { sessionId: session.id, expiresAt, employee };
+        return { sessionId: session.id, employee, ...rotateRefreshToken(session, now) };
       });
       if (!result) return null;
 
@@ -124,9 +162,51 @@ export function createSessions(db: Db, jwtSecret: string) {
       return {
         accessToken: access.token,
         accessTokenExpiresAt: access.expiresAt.toISOString(),
-        refreshToken: newRefreshToken,
+        refreshToken: result.refreshToken,
         refreshTokenExpiresAt: result.expiresAt.toISOString(),
         passwordChangeRequired: result.employee.passwordChangeRequired,
+      };
+    },
+
+    /**
+     * Changes the password of an Employee from one of their sessions. Ends their other
+     * sessions and continues this one with a new token pair, as a refresh does.
+     * Throws EmployeeError if the new password breaks the password rules.
+     */
+    async changePassword(
+      caller: Pick<AccessClaims, "employeeId" | "sessionId">,
+      currentPassword: string,
+      newPassword: string,
+    ): Promise<ChangePasswordResult> {
+      const { employeeId, sessionId } = caller;
+      const save = await prepareOwnPasswordChange(db, employeeId, currentPassword, newPassword);
+      if (!save) return { ok: false, reason: "invalid current password" };
+
+      const now = new Date();
+      const result = db.transaction((tx) => {
+        // The access token outlives its session (ADR 0001), but an ended session must not
+        // get new tokens.
+        const session = tx.select().from(sessions).where(eq(sessions.id, sessionId)).get();
+        if (!session || session.revokedAt || session.expiresAt <= now) {
+          return "session ended" as const;
+        }
+        const employee = save();
+        if (!employee) return "invalid current password" as const;
+        endAllSessions(db, employeeId, { exceptSessionId: sessionId });
+        return { employee, ...rotateRefreshToken(session, now) };
+      });
+      if (typeof result === "string") return { ok: false, reason: result };
+
+      const access = await issueAccessToken(result.employee, sessionId, now);
+      return {
+        ok: true,
+        pair: {
+          accessToken: access.token,
+          accessTokenExpiresAt: access.expiresAt.toISOString(),
+          refreshToken: result.refreshToken,
+          refreshTokenExpiresAt: result.expiresAt.toISOString(),
+          passwordChangeRequired: result.employee.passwordChangeRequired,
+        },
       };
     },
 
