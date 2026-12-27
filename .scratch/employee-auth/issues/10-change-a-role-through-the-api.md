@@ -1,6 +1,6 @@
 # 10: Change a Role through the API
 
-Status: ready-for-agent
+Status: Done
 
 Spec: `.scratch/employee-auth/spec.md`
 
