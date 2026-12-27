@@ -1,6 +1,6 @@
 import express, { Router } from "express";
 import { openToStorekeepers, openWithTemporaryPassword } from "../auth/authorization.js";
-import type { LoginRateLimiter } from "../auth/login-rate-limiter.js";
+import type { PasswordAttemptLimiter } from "../auth/password-attempt-limiter.js";
 import type { Db } from "../db/client.js";
 import { EmployeeError, findEmployeeById, verifyCredentials } from "../employees/employee.js";
 import type { Sessions } from "../sessions/session.js";
@@ -34,7 +34,7 @@ function parseChangePasswordBody(body: unknown) {
 }
 
 /** POST /auth/login: public. */
-export function loginRouter(db: Db, sessions: Sessions, rateLimiter: LoginRateLimiter) {
+export function loginRouter(db: Db, sessions: Sessions, rateLimiter: PasswordAttemptLimiter) {
   const router = Router();
 
   router.post("/auth/login", express.json(), async (req, res) => {
@@ -78,7 +78,7 @@ export function loginRouter(db: Db, sessions: Sessions, rateLimiter: LoginRateLi
 }
 
 /** Routes for any signed-in Employee, also with a temporary password. Mount after the authentication middleware. */
-export function authRouter(db: Db, sessions: Sessions) {
+export function authRouter(db: Db, sessions: Sessions, rateLimiter: PasswordAttemptLimiter) {
   const router = Router();
 
   router.get("/auth/me", openToStorekeepers, openWithTemporaryPassword, (req, res) => {
@@ -101,6 +101,14 @@ export function authRouter(db: Db, sessions: Sessions) {
       res.status(400).json({ error: "Bad Request" });
       return;
     }
+    const name = String(req.auth!.employeeId);
+    if (rateLimiter.isBlocked(name)) {
+      res.status(429).json({ error: "Too Many Requests" });
+      return;
+    }
+    // Counted before the password is checked, because a right password is saved in the same
+    // step: parallel guesses above the limit must not be checked at all.
+    const takeBack = rateLimiter.recordFailure(name);
     try {
       const result = await sessions.changePassword(
         req.auth!,
@@ -108,14 +116,17 @@ export function authRouter(db: Db, sessions: Sessions) {
         body.newPassword,
       );
       if (result.ok) {
+        rateLimiter.clear(name);
         res.status(200).json(result.pair);
       } else if (result.reason === "session ended") {
+        takeBack(); // The current password was right.
         res.status(401).json({ error: "Unauthorized" });
       } else {
         // Not 401: a client treats 401 as an expired access token.
         res.status(400).json({ error: "Invalid current password" });
       }
     } catch (err) {
+      takeBack(); // Not a wrong current password.
       if (!(err instanceof EmployeeError)) throw err;
       res.status(400).json({ error: "Bad Request" });
     }

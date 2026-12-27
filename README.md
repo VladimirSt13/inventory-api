@@ -228,6 +228,7 @@ curl -X POST http://localhost:3000/auth/change-password \
 - `400 {"error":"Invalid current password"}`: the current password is wrong. The password does not change.
 - `400 {"error":"Bad Request"}`: the body is not JSON, has fields other than `currentPassword` and `newPassword`, a field is not a string, or the new password has fewer than 8 characters. Also if the current password is [temporary](#temporary-password) and the new password is the same.
 - `401 {"error":"Unauthorized"}`: no, invalid or expired access token, or the session has already ended (for example after logout). The password does not change.
+- `429 {"error":"Too Many Requests"}`: 5 wrong current passwords for this Employee in the last 15 minutes, in all sessions together. Until fewer than 5 are left in that window, the password cannot be changed here, even with the right current password. A successful change clears the count. The count is separate from the limit of login, so login keeps working. It is kept in memory and resets when the server restarts.
 
 The client must replace both stored tokens. The previous refresh token of the current session counts as used: if it is presented again, the whole session is revoked. Access tokens that were already issued, also in the other sessions, stay valid until they expire (at most 15 minutes).
 
@@ -344,7 +345,7 @@ src/
   employees/              Employee module: username and password rules, password hashing
   sessions/session.ts     Session module: sessions, access and refresh tokens
   auth/middleware.ts      Rejects requests without a valid access token
-  auth/login-rate-limiter.ts  Counts failed logins with a password per username
+  auth/password-attempt-limiter.ts  Counts wrong passwords, at login and at a change of password
   auth/authorization.ts   Checks the Role and the temporary password on every route; markers
   routes/request-body.ts  Checks the fields of a request body
   routes/health.ts        GET /health
