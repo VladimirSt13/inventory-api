@@ -3,12 +3,16 @@ import type { Db } from "../db/client.js";
 import {
   activateEmployee,
   changeRole,
+  createEmployee,
   deactivateEmployee,
   type Employee,
+  EmployeeError,
   findEmployeeById,
   LastAdministratorError,
   listEmployees,
   type Role,
+  UsernameTakenError,
+  validateRole,
 } from "../employees/employee.js";
 
 /** Returns null if the text is not a possible id, so that the caller can answer 404. */
@@ -24,12 +28,54 @@ function parseRoleBody(body: unknown): Role | null {
   return role === "administrator" || role === "storekeeper" ? role : null;
 }
 
+/** The body must be exactly `{username, password, role}`, all strings. */
+function parseNewEmployeeBody(
+  body: unknown,
+): { username: string; password: string; role: string } | null {
+  if (typeof body !== "object" || body === null || Object.keys(body).length !== 3) return null;
+  const { username, password, role } = body as Record<string, unknown>;
+  return typeof username === "string" && typeof password === "string" && typeof role === "string"
+    ? { username, password, role }
+    : null;
+}
+
 /** Management of Employees. No route is marked, so all are for Administrators only. */
 export function employeesRouter(db: Db) {
   const router = Router();
 
   router.get("/employees", (_req, res) => {
     res.status(200).json(listEmployees(db));
+  });
+
+  router.post("/employees", async (req, res) => {
+    const input = parseNewEmployeeBody(req.body);
+    if (!input) {
+      res.status(400).json({ error: "Bad Request" });
+      return;
+    }
+    const { username, password, role } = input;
+    try {
+      validateRole(role);
+      const employee = await createEmployee(db, {
+        username,
+        password,
+        role,
+        temporaryPassword: true,
+      });
+      res.status(201).json({
+        id: employee.id,
+        username: employee.username,
+        role: employee.role,
+        active: employee.active,
+      });
+    } catch (err) {
+      if (!(err instanceof EmployeeError)) throw err;
+      if (err instanceof UsernameTakenError) {
+        res.status(409).json({ error: "Username taken" });
+      } else {
+        res.status(400).json({ error: "Bad Request" });
+      }
+    }
   });
 
   router.patch("/employees/:id", (req, res) => {
