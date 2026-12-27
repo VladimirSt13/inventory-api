@@ -1,6 +1,7 @@
 // Helpers shared by the CLI commands.
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
+import { parseArgs } from "node:util";
 import { EmployeeError, validatePassword } from "../employees/employee.js";
 
 export function fail(message: string): never {
@@ -15,6 +16,20 @@ export function failWith(err: unknown): never {
     fail("The database has no tables. Run `npm run db:migrate` first.");
   }
   throw err;
+}
+
+/**
+ * Reads the arguments of a command that takes only a username. A username that starts
+ * with "-" must come after "--", otherwise it looks like an option.
+ * Returns null if the arguments do not have this shape.
+ */
+export function parseUsername(args: string[]): string | null {
+  try {
+    const { positionals } = parseArgs({ args, allowPositionals: true });
+    return positionals.length === 1 ? positionals[0]! : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Asks for two lines without echoing what is typed, so the password stays off screen. */

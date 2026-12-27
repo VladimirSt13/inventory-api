@@ -66,6 +66,14 @@ The command asks for the password twice with a hidden prompt, so the password do
 
 The command refuses invalid input with a message and exits with code 1.
 
+If the username starts with `-`, put a second `--` before it, so that it is not read as an option. In `employee:create` the username then comes last:
+
+```sh
+npm run employee:create -- --role storekeeper -- -bob
+npm run employee:deactivate -- -- -bob
+npm run employee:reset-password -- -- -bob
+```
+
 ### Deactivate an Employee
 
 ```sh
