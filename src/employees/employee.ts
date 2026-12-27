@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { employees } from "../db/schema.js";
+import { endAllSessions } from "../sessions/session.js";
 import { hashPassword, verifyPassword } from "./password.js";
 
 export type Role = "administrator" | "storekeeper";
@@ -9,6 +10,7 @@ export type Employee = {
   id: number;
   username: string;
   role: Role;
+  active: boolean;
   passwordChangeRequired: boolean;
 };
 
@@ -30,6 +32,7 @@ function toEmployee(row: typeof employees.$inferSelect): Employee {
     id: row.id,
     username: row.username,
     role: row.role,
+    active: row.active,
     passwordChangeRequired: row.passwordChangeRequired,
   };
 }
@@ -42,6 +45,12 @@ export function validateUsername(username: string): void {
   }
 }
 
+export function validateRole(role: string): asserts role is Role {
+  if (role !== "administrator" && role !== "storekeeper") {
+    throw new EmployeeError("Role must be 'administrator' or 'storekeeper'.");
+  }
+}
+
 export function validatePassword(password: string): void {
   // Count code points, not UTF-16 units, so that one emoji is one character.
   if ([...password].length < MIN_PASSWORD_LENGTH) {
@@ -49,13 +58,10 @@ export function validatePassword(password: string): void {
   }
 }
 
-/**
- * Creates an Employee with a permanent password. Until Roles are checked
- * (ticket 08), every Employee gets the Role Administrator.
- */
+/** Creates an Employee with a permanent password. */
 export async function createEmployee(
   db: Db,
-  input: { username: string; password: string },
+  input: { username: string; password: string; role: Role },
 ): Promise<Employee> {
   validateUsername(input.username);
   validatePassword(input.password);
@@ -71,7 +77,7 @@ export async function createEmployee(
       .values({
         username,
         passwordHash,
-        role: "administrator",
+        role: input.role,
         active: true,
         passwordChangeRequired: false,
         createdAt: new Date(),
@@ -106,7 +112,25 @@ export function findEmployeeById(db: Db, id: number): Employee | undefined {
   return row ? toEmployee(row) : undefined;
 }
 
-/** Returns the Employee if the username and password match, otherwise null. */
+/** All Employees, Deactivated Employees included, in the order they were created. */
+export function listEmployees(db: Db) {
+  return db
+    .select({
+      id: employees.id,
+      username: employees.username,
+      role: employees.role,
+      active: employees.active,
+    })
+    .from(employees)
+    .orderBy(employees.id)
+    .all();
+}
+
+/**
+ * Returns the Employee if the username and password match, otherwise null.
+ * A Deactivated Employee also gets null, after the same password check, so that the
+ * response time does not show the difference.
+ */
 export async function verifyCredentials(
   db: Db,
   username: string,
@@ -118,10 +142,10 @@ export async function verifyCredentials(
     return null;
   }
   if (!(await verifyPassword(password, row.passwordHash))) return null;
-  // The password may have changed while this sign-in was hashing. Then the change has
-  // already ended the sessions of the Employee, and the old password must not start one.
+  // Read again: while the password was checked, the Employee may have been deactivated or
+  // the password changed. Both have already ended the sessions, so no new one may start.
   const current = findByUsername(db, username);
-  return current?.passwordHash === row.passwordHash ? toEmployee(current) : null;
+  return current?.active && current.passwordHash === row.passwordHash ? toEmployee(current) : null;
 }
 
 /**
@@ -152,4 +176,23 @@ export async function prepareOwnPasswordChange(
       .get();
     return updated ? toEmployee(updated) : null;
   };
+}
+
+/**
+ * Deactivates an Employee and ends all their sessions; the record stays. Access tokens
+ * that were already issued stay valid until they expire (ADR 0001). Succeeds also if the
+ * Employee is already deactivated.
+ */
+export function deactivateEmployee(db: Db, username: string): Employee {
+  return db.transaction((tx) => {
+    const row = tx
+      .update(employees)
+      .set({ active: false })
+      .where(eq(employees.username, username.toLowerCase()))
+      .returning()
+      .get();
+    if (!row) throw new EmployeeError(`There is no Employee with the username "${username}".`);
+    endAllSessions(db, row.id);
+    return toEmployee(row);
+  });
 }

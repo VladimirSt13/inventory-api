@@ -76,7 +76,7 @@ describe("POST /auth/change-password", () => {
   beforeEach(async () => {
     db = createTestDb();
     app = createTestApp(db);
-    await createEmployee(db, { username: "alice", password: OLD_PASSWORD });
+    await createEmployee(db, { username: "alice", password: OLD_PASSWORD, role: "administrator" });
   });
 
   afterEach(() => {
@@ -118,7 +118,11 @@ describe("POST /auth/change-password", () => {
   });
 
   it("keeps the sessions of other Employees working", async () => {
-    await createEmployee(db, { username: "bob", password: "bobs password" });
+    await createEmployee(db, {
+      username: "bob",
+      password: "bobs password",
+      role: "storekeeper",
+    });
     const bob = await request(app)
       .post("/auth/login")
       .send({ username: "bob", password: "bobs password" });
@@ -127,6 +131,24 @@ describe("POST /auth/change-password", () => {
     expect((await changePassword(app, accessToken)).status).toBe(200);
 
     expect((await logInWithRefreshToken(app, bob.body.refreshToken)).status).toBe(200);
+  });
+
+  it("is open to a Storekeeper", async () => {
+    await createEmployee(db, {
+      username: "bob",
+      password: "bobs password",
+      role: "storekeeper",
+    });
+    const bob = await request(app)
+      .post("/auth/login")
+      .send({ username: "bob", password: "bobs password" });
+
+    const res = await changePassword(app, bob.body.accessToken, {
+      currentPassword: "bobs password",
+      newPassword: NEW_PASSWORD,
+    });
+
+    expect(res.status).toBe(200);
   });
 
   it("replaces the old password with the new one", async () => {

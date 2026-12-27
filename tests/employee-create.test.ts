@@ -17,7 +17,7 @@ describe("createEmployee", () => {
   });
 
   it("creates an Administrator with a permanent password who can sign in", async () => {
-    await createEmployee(db, { username: "Bob.Smith_2-a", password: "12345678" });
+    await createEmployee(db, { username: "Bob.Smith_2-a", password: "12345678", role: "administrator" });
     const app = createTestApp(db);
 
     const login = await request(app)
@@ -39,34 +39,34 @@ describe("createEmployee", () => {
     ["with a non-Latin letter", "бобик"],
     ["with an @", "bob@shop"],
   ])("refuses a username that is %s", async (_name, username) => {
-    await expect(createEmployee(db, { username, password: "12345678" })).rejects.toThrow(
+    await expect(createEmployee(db, { username, password: "12345678", role: "administrator" })).rejects.toThrow(
       EmployeeError,
     );
   });
 
   it("accepts usernames of 3 and 32 characters", async () => {
-    await createEmployee(db, { username: "abc", password: "12345678" });
-    await createEmployee(db, { username: "b".repeat(32), password: "12345678" });
+    await createEmployee(db, { username: "abc", password: "12345678", role: "administrator" });
+    await createEmployee(db, { username: "b".repeat(32), password: "12345678", role: "administrator" });
   });
 
   it("refuses a password shorter than 8 characters", async () => {
-    await expect(createEmployee(db, { username: "bob", password: "1234567" })).rejects.toThrow(
+    await expect(createEmployee(db, { username: "bob", password: "1234567", role: "administrator" })).rejects.toThrow(
       /at least 8 characters/,
     );
   });
 
   it("refuses a username that is taken in another letter case", async () => {
-    await createEmployee(db, { username: "bob", password: "12345678" });
+    await createEmployee(db, { username: "bob", password: "12345678", role: "administrator" });
 
-    await expect(createEmployee(db, { username: "BOB", password: "abcdefgh" })).rejects.toThrow(
+    await expect(createEmployee(db, { username: "BOB", password: "abcdefgh", role: "administrator" })).rejects.toThrow(
       /taken/,
     );
   });
 
   it("refuses a second create with the same username that runs at the same time", async () => {
     const results = await Promise.allSettled([
-      createEmployee(db, { username: "bob", password: "12345678" }),
-      createEmployee(db, { username: "Bob", password: "abcdefgh" }),
+      createEmployee(db, { username: "bob", password: "12345678", role: "administrator" }),
+      createEmployee(db, { username: "Bob", password: "abcdefgh", role: "administrator" }),
     ]);
 
     expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);

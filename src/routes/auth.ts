@@ -1,4 +1,6 @@
 import express, { Router } from "express";
+import { openToStorekeepers } from "../auth/authorization.js";
+import type { LoginRateLimiter } from "../auth/login-rate-limiter.js";
 import type { Db } from "../db/client.js";
 import { EmployeeError, findEmployeeById, verifyCredentials } from "../employees/employee.js";
 import type { Sessions } from "../sessions/session.js";
@@ -43,7 +45,7 @@ function parseChangePasswordBody(body: unknown) {
 }
 
 /** POST /auth/login: public. */
-export function loginRouter(db: Db, sessions: Sessions) {
+export function loginRouter(db: Db, sessions: Sessions, rateLimiter: LoginRateLimiter) {
   const router = Router();
 
   router.post("/auth/login", express.json(), async (req, res) => {
@@ -62,11 +64,23 @@ export function loginRouter(db: Db, sessions: Sessions) {
       res.status(200).json(pair);
       return;
     }
+    if (rateLimiter.isBlocked(body.username)) {
+      res.status(429).json({ error: "Too Many Requests" });
+      return;
+    }
     const employee = await verifyCredentials(db, body.username, body.password);
+    // Check again: parallel attempts may have reached the limit during the hashing.
+    // The result must stay hidden then, or parallel guesses would get past the limit.
+    if (rateLimiter.isBlocked(body.username)) {
+      res.status(429).json({ error: "Too Many Requests" });
+      return;
+    }
     if (!employee) {
+      rateLimiter.recordFailure(body.username);
       res.status(401).json({ error: "Invalid credentials" });
       return;
     }
+    rateLimiter.clear(body.username);
     res.status(200).json(await sessions.start(employee));
   });
 
@@ -77,7 +91,7 @@ export function loginRouter(db: Db, sessions: Sessions) {
 export function authRouter(db: Db, sessions: Sessions) {
   const router = Router();
 
-  router.get("/auth/me", (req, res) => {
+  router.get("/auth/me", openToStorekeepers, (req, res) => {
     const employee = findEmployeeById(db, req.auth!.employeeId);
     if (!employee) {
       res.status(401).json({ error: "Unauthorized" });
@@ -86,12 +100,12 @@ export function authRouter(db: Db, sessions: Sessions) {
     res.status(200).json({ id: employee.id, username: employee.username, role: employee.role });
   });
 
-  router.post("/auth/logout", (req, res) => {
+  router.post("/auth/logout", openToStorekeepers, (req, res) => {
     sessions.end(req.auth!.sessionId);
     res.status(204).end();
   });
 
-  router.post("/auth/change-password", async (req, res) => {
+  router.post("/auth/change-password", openToStorekeepers, async (req, res) => {
     const body = parseChangePasswordBody(req.body);
     if (!body) {
       res.status(400).json({ error: "Bad Request" });
