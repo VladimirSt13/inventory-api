@@ -296,6 +296,29 @@ curl -X POST http://localhost:3000/employees/2/activate -H "Authorization: Beare
 - `401 {"error":"Unauthorized"}`: no, invalid or expired access token.
 - `403 {"error":"Forbidden"}`: the signed-in Employee is a Storekeeper.
 
+### `POST /employees/:id/reset-password`
+
+Administrator only. Sets a [temporary password](#temporary-password) for an Employee who forgot the password and ends all their sessions. Body: `{"password": "..."}`.
+
+```sh
+curl -X POST http://localhost:3000/employees/2/reset-password \
+  -H "Authorization: Bearer <accessToken>" \
+  -H "Content-Type: application/json" \
+  -d '{"password":"<temporary password>"}'
+```
+
+- `204` without a body. The old password and the refresh tokens of the Employee no longer work. Login with the new password returns `"passwordChangeRequired": true`. Access tokens that were already issued stay valid until they expire (at most 15 minutes).
+- `400 {"error":"Bad Request"}`: the body is not exactly `{password}` with a string, or the password has fewer than 8 characters.
+- `401 {"error":"Unauthorized"}`: no, invalid or expired access token.
+- `403 {"error":"Forbidden"}`: the signed-in Employee is a Storekeeper.
+- `404 {"error":"Not Found"}`: no Employee has this id.
+
+A Deactivated Employee stays deactivated. The new password works after [activation](#post-employeesidactivate).
+
+A reset does not clear failed logins. If login is blocked with `429`, the block stays, also for the new password: the Employee waits up to 15 minutes.
+
+You can reset your own password. Your sessions end too, the current one included: your refresh token stops working, and your access token works until it expires. Log in with the new password and change it. To change your own password without this, use [`POST /auth/change-password`](#post-authchange-password).
+
 ## Project structure
 
 ```
@@ -312,7 +335,7 @@ src/
   auth/authorization.ts   Checks the Role and the temporary password on every route; markers
   routes/health.ts        GET /health
   routes/auth.ts          POST /auth/login, GET /auth/me, POST /auth/logout, POST /auth/change-password
-  routes/employees.ts     GET and POST /employees, PATCH /employees/:id, POST /employees/:id/deactivate and /activate
+  routes/employees.ts     GET and POST /employees, PATCH /employees/:id, POST /employees/:id/deactivate, /activate and /reset-password
   cli/employee-create.ts  CLI command employee:create
   cli/employee-deactivate.ts  CLI command employee:deactivate
   cli/employee-reset-password.ts  CLI command employee:reset-password
