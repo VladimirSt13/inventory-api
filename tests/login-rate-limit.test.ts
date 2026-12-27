@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import type { Db } from "../src/db/client.js";
-import { createEmployee } from "../src/employees/employee.js";
+import { createEmployee, resetPassword } from "../src/employees/employee.js";
 import { createTestApp, createTestDb } from "./helpers.js";
 
 type App = ReturnType<typeof createTestApp>;
@@ -90,6 +90,17 @@ describe("sign-in rate limit", () => {
 
     await failLogins(app, "alice", 4);
     expect((await logIn(app, "alice", RIGHT)).status).toBe(200);
+  });
+
+  // resetPassword is the function the CLI command `employee:reset-password` calls.
+  it("lets the Employee log in with the new password after a reset from the CLI", async () => {
+    await failLogins(app, "alice", 5);
+    expect((await logIn(app, "alice", RIGHT)).status).toBe(429);
+
+    await resetPassword(db, 1, "temporary one");
+
+    await failLogins(app, "alice", 4);
+    expect((await logIn(app, "alice", "temporary one")).status).toBe(200);
   });
 
   it("counts failed logins of one username in any letter case", async () => {

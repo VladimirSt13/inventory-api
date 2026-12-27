@@ -144,6 +144,15 @@ export function findEmployeeByUsername(db: Db, username: string): Employee | und
   return row ? toEmployee(row) : undefined;
 }
 
+/**
+ * Names the current password of a username for counting wrong attempts. Every reset or
+ * change of the password gives another name, also one made by another process (the CLI),
+ * so failures with the old password do not block the new one. For use in memory only.
+ */
+export function passwordAttemptKey(db: Db, username: string): string {
+  return `${username.toLowerCase()}:${findByUsername(db, username)?.passwordHash ?? ""}`;
+}
+
 /** Whether the Employee is an active Administrator now, whatever their access token says. */
 export function isActiveAdministrator(db: Db, id: number): boolean {
   const employee = findEmployeeById(db, id);

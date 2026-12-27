@@ -100,7 +100,7 @@ Use it for an Employee who forgot the password. The command asks for the new pas
 - Password: at least 8 characters.
 - Access tokens that were already issued stay valid until they expire (at most 15 minutes), but not on routes for Administrators.
 - A Deactivated Employee stays deactivated.
-- Unlike a reset through the API, this reset does not clear failed logins, because the server counts them in its memory. If login is blocked with `429`, the Employee waits up to 15 minutes, or you restart the server.
+- If login was blocked with `429` after failed logins, the Employee can log in with the new password at once.
 - The username works in any letter case. For an unknown username or invalid input, the command prints an error message and exits with code 1.
 
 ## API
@@ -169,7 +169,7 @@ curl -X POST http://localhost:3000/auth/login \
 - `200 {accessToken, accessTokenExpiresAt, refreshToken, refreshTokenExpiresAt, passwordChangeRequired}`. The access token is valid for 15 minutes. The refresh token is valid for 7 days. The times are ISO 8601 strings in UTC.
 - `401 {"error":"Invalid credentials"}`: wrong username, wrong password or a Deactivated Employee. The answer is the same for all three.
 - `429 {"error":"Too Many Requests"}`: 5 logins with a password failed for this username in the last 15 minutes. Until fewer than 5 failures are left in that window, login with a password is blocked for the username, even with the right password. Attempts during the block do not make it longer.
-  - The limit counts per username in any letter case, and also for usernames that do not exist. A successful login with a password clears the count.
+  - The limit counts per username in any letter case, and also for usernames that do not exist. A successful login with a password clears the count, and a new password (a reset or a change) starts a new one.
   - Login with a refresh token is not limited, and existing sessions keep working.
   - The count is kept in memory, so it resets when the server restarts.
 - `400 {"error":"Bad Request"}`: the body is not JSON, has fields other than `username` and `password`, or a field is not a string.
@@ -329,7 +329,7 @@ curl -X POST http://localhost:3000/employees/2/reset-password \
 
 A Deactivated Employee stays deactivated. The new password works after [activation](#post-employeesidactivate).
 
-A reset clears the failed attempts of the Employee. If login or a change of password was blocked with `429`, the Employee can use the new password at once.
+If login or a change of password was blocked with `429`, the Employee can use the new password at once.
 
 You can reset your own password. Your sessions end too, the current one included: your refresh token stops working, and your access token no longer works on routes for Administrators. Log in with the new password and change it. To change your own password without this, use [`POST /auth/change-password`](#post-authchange-password).
 

@@ -2,7 +2,12 @@ import express, { Router } from "express";
 import { openToStorekeepers, openWithTemporaryPassword } from "../auth/authorization.js";
 import type { PasswordAttemptLimiter } from "../auth/password-attempt-limiter.js";
 import type { Db } from "../db/client.js";
-import { EmployeeError, findEmployeeById, verifyCredentials } from "../employees/employee.js";
+import {
+  EmployeeError,
+  findEmployeeById,
+  passwordAttemptKey,
+  verifyCredentials,
+} from "../employees/employee.js";
 import type { Sessions } from "../sessions/session.js";
 import { hasExactKeys } from "./request-body.js";
 
@@ -53,24 +58,25 @@ export function loginRouter(db: Db, sessions: Sessions, rateLimiter: PasswordAtt
       res.status(200).json(pair);
       return;
     }
-    if (rateLimiter.isBlocked(body.username)) {
+    const attemptKey = passwordAttemptKey(db, body.username);
+    if (rateLimiter.isBlocked(attemptKey)) {
       res.status(429).json({ error: "Too Many Requests" });
       return;
     }
     const verified = await verifyCredentials(db, body.username, body.password);
     // Check again: parallel attempts may have reached the limit during the hashing.
     // The result must stay hidden then, or parallel guesses would get past the limit.
-    if (rateLimiter.isBlocked(body.username)) {
+    if (rateLimiter.isBlocked(attemptKey)) {
       res.status(429).json({ error: "Too Many Requests" });
       return;
     }
     const pair = verified && (await sessions.start(verified));
     if (!pair) {
-      rateLimiter.recordFailure(body.username);
+      rateLimiter.recordFailure(attemptKey);
       res.status(401).json({ error: "Invalid credentials" });
       return;
     }
-    rateLimiter.clear(body.username);
+    rateLimiter.clear(attemptKey);
     res.status(200).json(pair);
   });
 
@@ -101,14 +107,15 @@ export function authRouter(db: Db, sessions: Sessions, rateLimiter: PasswordAtte
       res.status(400).json({ error: "Bad Request" });
       return;
     }
-    const name = String(req.auth!.employeeId);
-    if (rateLimiter.isBlocked(name)) {
+    const username = findEmployeeById(db, req.auth!.employeeId)?.username ?? "";
+    const attemptKey = passwordAttemptKey(db, username);
+    if (rateLimiter.isBlocked(attemptKey)) {
       res.status(429).json({ error: "Too Many Requests" });
       return;
     }
     // Counted before the password is checked, because a right password is saved in the same
     // step: parallel guesses above the limit must not be checked at all.
-    const takeBack = rateLimiter.recordFailure(name);
+    const takeBack = rateLimiter.recordFailure(attemptKey);
     try {
       const result = await sessions.changePassword(
         req.auth!,
@@ -116,7 +123,7 @@ export function authRouter(db: Db, sessions: Sessions, rateLimiter: PasswordAtte
         body.newPassword,
       );
       if (result.ok) {
-        rateLimiter.clear(name);
+        rateLimiter.clear(attemptKey);
         res.status(200).json(result.pair);
       } else if (result.reason === "session ended") {
         takeBack(); // The current password was right.

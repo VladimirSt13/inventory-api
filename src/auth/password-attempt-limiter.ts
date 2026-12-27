@@ -5,17 +5,13 @@ const WINDOW_MS = 15 * 60 * 1000;
 
 export type PasswordAttemptLimiter = ReturnType<typeof createPasswordAttemptLimiter>;
 
-/**
- * Counts wrong passwords in memory. The caller chooses what names the Employee: the
- * username (in any letter case) at login, the id when they change their own password.
- */
+/** Counts wrong passwords in memory. The name comes from `passwordAttemptKey`. */
 export function createPasswordAttemptLimiter() {
   // Times of the failures, oldest first. The map is ordered by the latest failure.
   const failures = new Map<string, number[]>();
 
   // Hashed, because a username comes from an anonymous caller and can be very long.
-  const keyOf = (name: string) =>
-    createHash("sha256").update(name.toLowerCase()).digest("base64");
+  const keyOf = (name: string) => createHash("sha256").update(name).digest("base64");
 
   const isRecent = (time: number) => Date.now() - time < WINDOW_MS;
 
