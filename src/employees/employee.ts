@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { employees } from "../db/schema.js";
+import { endAllSessions } from "../sessions/session.js";
 import { hashPassword, verifyPassword } from "./password.js";
 
 export type Role = "administrator" | "storekeeper";
@@ -9,6 +10,7 @@ export type Employee = {
   id: number;
   username: string;
   role: Role;
+  active: boolean;
   passwordChangeRequired: boolean;
 };
 
@@ -30,6 +32,7 @@ function toEmployee(row: typeof employees.$inferSelect): Employee {
     id: row.id,
     username: row.username,
     role: row.role,
+    active: row.active,
     passwordChangeRequired: row.passwordChangeRequired,
   };
 }
@@ -123,7 +126,11 @@ export function listEmployees(db: Db) {
     .all();
 }
 
-/** Returns the Employee if the username and password match, otherwise null. */
+/**
+ * Returns the Employee if the username and password match, otherwise null.
+ * A Deactivated Employee also gets null, after the same password check, so that the
+ * response time does not show the difference.
+ */
 export async function verifyCredentials(
   db: Db,
   username: string,
@@ -134,5 +141,27 @@ export async function verifyCredentials(
     await verifyPassword(password, DUMMY_HASH);
     return null;
   }
-  return (await verifyPassword(password, row.passwordHash)) ? toEmployee(row) : null;
+  if (!(await verifyPassword(password, row.passwordHash))) return null;
+  // Read again: the Employee may have been deactivated while the password was checked.
+  const current = findEmployeeById(db, row.id);
+  return current?.active ? current : null;
+}
+
+/**
+ * Deactivates an Employee and ends all their sessions; the record stays. Access tokens
+ * that were already issued stay valid until they expire (ADR 0001). Succeeds also if the
+ * Employee is already deactivated.
+ */
+export function deactivateEmployee(db: Db, username: string): Employee {
+  return db.transaction((tx) => {
+    const row = tx
+      .update(employees)
+      .set({ active: false })
+      .where(eq(employees.username, username.toLowerCase()))
+      .returning()
+      .get();
+    if (!row) throw new EmployeeError(`There is no Employee with the username "${username}".`);
+    endAllSessions(db, row.id);
+    return toEmployee(row);
+  });
 }

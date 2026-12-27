@@ -1,9 +1,12 @@
-import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import type { Db } from "../src/db/client.js";
-import { employees } from "../src/db/schema.js";
-import { createEmployee, EmployeeError, validateRole } from "../src/employees/employee.js";
+import {
+  createEmployee,
+  deactivateEmployee,
+  EmployeeError,
+  validateRole,
+} from "../src/employees/employee.js";
 import { createTestApp, createTestDb } from "./helpers.js";
 
 type App = ReturnType<typeof createTestApp>;
@@ -78,7 +81,7 @@ describe("Roles", () => {
         password,
         role: "storekeeper",
       });
-      db.update(employees).set({ active: false }).where(eq(employees.id, carolId)).run();
+      deactivateEmployee(db, "carol");
 
       const res = await request(app)
         .get("/employees")
