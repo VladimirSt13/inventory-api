@@ -1,6 +1,6 @@
 # 02: Log in with a refresh token
 
-Status: ready-for-agent
+Status: Done
 
 Spec: `.scratch/employee-auth/spec.md`
 
