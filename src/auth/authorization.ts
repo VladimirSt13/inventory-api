@@ -18,6 +18,12 @@ export function openWithTemporaryPassword(_req: unknown, _res: unknown, next: ()
   next();
 }
 
+/** What the database says now, whatever the access token says. */
+export type CurrentState = {
+  isActiveAdministrator: (employeeId: number) => boolean;
+  isSessionActive: (sessionId: number) => boolean;
+};
+
 /**
  * Puts the authorization check in front of the handlers of every route in `router`,
  * nested routers included. Call it once, after all routes are added.
@@ -26,18 +32,15 @@ export function openWithTemporaryPassword(_req: unknown, _res: unknown, next: ()
  * It covers routes (`router.get`, `router.post`, ...), not handlers added with
  * `router.use`; do not answer requests from those.
  *
- * `isActiveAdministrator` reads the current state of the Employee. It is asked only on
- * routes for Administrators: an old access token must not be enough to manage Employees,
- * or a Deactivated Employee could activate themselves with it (ADR 0001).
+ * `current` reads the state in the database. It is asked only on routes for Administrators:
+ * an old access token must not be enough to manage Employees, or a Deactivated Employee
+ * could activate themselves with it (ADR 0001).
  */
-export function authorizeRoutes(
-  router: Router,
-  isActiveAdministrator: (employeeId: number) => boolean,
-): void {
+export function authorizeRoutes(router: Router, current: CurrentState): void {
   for (const layer of router.stack) {
     if (!layer.route) {
       if ("stack" in layer.handle) {
-        authorizeRoutes(layer.handle as Router, isActiveAdministrator);
+        authorizeRoutes(layer.handle as Router, current);
       }
       continue;
     }
@@ -57,9 +60,9 @@ export function authorizeRoutes(
       const original = handler.handle;
       if (original.length > 3) return; // An error handler; it runs only after a check.
       handler.handle = (req: Request, res: Response, next: NextFunction) => {
-        const reason = refusal(req.auth, routeMarkers[i]!, isActiveAdministrator);
-        if (reason) {
-          res.status(403).json({ error: reason });
+        const refused = refusal(req.auth!, routeMarkers[i]!, current);
+        if (refused) {
+          res.status(refused.status).json({ error: refused.error });
           return;
         }
         // Returned, so that Express sees the rejection of an async handler.
@@ -71,14 +74,18 @@ export function authorizeRoutes(
 
 /** Why the caller may not use a route with these markers, or null. The first reason wins. */
 function refusal(
-  auth: AccessClaims | undefined,
+  auth: AccessClaims,
   route: { openToStorekeepers: boolean; openWithTemporaryPassword: boolean },
-  isActiveAdministrator: (employeeId: number) => boolean,
-): string | null {
-  if (auth?.passwordChangeRequired && !route.openWithTemporaryPassword) {
-    return "Password change required";
+  current: CurrentState,
+): { status: number; error: string } | null {
+  if (auth.passwordChangeRequired && !route.openWithTemporaryPassword) {
+    return { status: 403, error: "Password change required" };
   }
   if (route.openToStorekeepers) return null;
-  if (auth?.role !== "administrator" || !isActiveAdministrator(auth.employeeId)) return "Forbidden";
+  if (auth.role !== "administrator" || !current.isActiveAdministrator(auth.employeeId)) {
+    return { status: 403, error: "Forbidden" };
+  }
+  // 401 tells the client to sign in again.
+  if (!current.isSessionActive(auth.sessionId)) return { status: 401, error: "Unauthorized" };
   return null;
 }

@@ -83,7 +83,7 @@ npm run employee:deactivate -- alice
 Use it for an Employee who left. The command marks the Employee as deactivated and ends all their sessions. It uses `DB_FILE` from the environment or `.env`. The server can keep running.
 
 - The Deactivated Employee cannot log in, either with the password or with a refresh token.
-- Access tokens that were already issued stay valid until they expire (at most 15 minutes).
+- Access tokens that were already issued stay valid until they expire (at most 15 minutes), but not on routes for Administrators.
 - The record stays, so the username stays taken.
 - The username works in any letter case. For an unknown username, the command prints an error message and exits with code 1.
 - The command refuses to deactivate the last active Administrator with an error message and exits with code 1, so that the shop always has an Employee who can manage the others.
@@ -98,7 +98,7 @@ npm run employee:reset-password -- alice
 Use it for an Employee who forgot the password. The command asks for the new password twice with a hidden prompt. The new password is temporary (see [Temporary password](#temporary-password)), and all sessions of the Employee end. It uses `DB_FILE` from the environment or `.env`. The server can keep running.
 
 - Password: at least 8 characters.
-- Access tokens that were already issued stay valid until they expire (at most 15 minutes).
+- Access tokens that were already issued stay valid until they expire (at most 15 minutes), but not on routes for Administrators.
 - A Deactivated Employee stays deactivated.
 - Unlike a reset through the API, this reset does not clear failed logins, because the server counts them in its memory. If login is blocked with `429`, the Employee waits up to 15 minutes, or you restart the server.
 - The username works in any letter case. For an unknown username or invalid input, the command prints an error message and exits with code 1.
@@ -130,7 +130,7 @@ Every Employee has exactly one Role:
 
 A Storekeeper on a route for Administrators gets `403 {"error":"Forbidden"}`. An unknown route gives `404` for both Roles. The Role is part of the access token, so a new Administrator can use the routes for Administrators after the next login or refresh.
 
-On routes for Administrators the server also checks in the database that the Employee is active and still an Administrator. An Administrator who was deactivated or demoted gets `403 {"error":"Forbidden"}` there at once, also with an access token that has not expired. Without this check they could activate themselves or add a new Administrator with it.
+On routes for Administrators the server also checks in the database that the Employee is active and still an Administrator. An Administrator who was deactivated or demoted gets `403 {"error":"Forbidden"}` there at once, also with an access token that has not expired. Without this check they could activate themselves or add a new Administrator with it. The server also checks that the session has not ended: after logout, a password reset or a change of password in another session, the old access token gives `401 {"error":"Unauthorized"}` on these routes.
 
 **New routes are for Administrators only by default.** Add the router to `protectedRoutes` in `src/app.ts`. To open a route to Storekeepers, put the marker `openToStorekeepers` before its handler:
 
@@ -211,7 +211,7 @@ curl -X POST http://localhost:3000/auth/logout -H "Authorization: Bearer <access
 - `204` without a body. The refresh token of this session no longer works: login with it gives `401 {"error":"Invalid refresh token"}`. Other sessions of the same Employee keep working. A repeated logout also gives `204`.
 - `401 {"error":"Unauthorized"}`: no, invalid or expired access token.
 
-Logout does not end access tokens that were already issued. They keep working until they expire, for at most 15 minutes. The client must delete its access token at logout.
+Logout does not end access tokens that were already issued. They keep working until they expire, for at most 15 minutes, but not on routes for Administrators. The client must delete its access token at logout.
 
 ### `POST /auth/change-password`
 
@@ -321,7 +321,7 @@ curl -X POST http://localhost:3000/employees/2/reset-password \
   -d '{"password":"<temporary password>"}'
 ```
 
-- `204` without a body. The old password and the refresh tokens of the Employee no longer work. Login with the new password returns `"passwordChangeRequired": true`. Access tokens that were already issued stay valid until they expire (at most 15 minutes).
+- `204` without a body. The old password and the refresh tokens of the Employee no longer work. Login with the new password returns `"passwordChangeRequired": true`. Access tokens that were already issued stay valid until they expire (at most 15 minutes), but not on routes for Administrators.
 - `400 {"error":"Bad Request"}`: the body is not exactly `{password}` with a string, or the password has fewer than 8 characters.
 - `401 {"error":"Unauthorized"}`: no, invalid or expired access token.
 - `403 {"error":"Forbidden"}`: the signed-in Employee is a Storekeeper.
@@ -331,7 +331,7 @@ A Deactivated Employee stays deactivated. The new password works after [activati
 
 A reset clears the failed attempts of the Employee. If login or a change of password was blocked with `429`, the Employee can use the new password at once.
 
-You can reset your own password. Your sessions end too, the current one included: your refresh token stops working, and your access token works until it expires. Log in with the new password and change it. To change your own password without this, use [`POST /auth/change-password`](#post-authchange-password).
+You can reset your own password. Your sessions end too, the current one included: your refresh token stops working, and your access token no longer works on routes for Administrators. Log in with the new password and change it. To change your own password without this, use [`POST /auth/change-password`](#post-authchange-password).
 
 ## Project structure
 

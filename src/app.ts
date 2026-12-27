@@ -36,7 +36,10 @@ export function createApp(db: Db, config: AppConfig) {
   protectedRoutes.use((_req, res) => {
     res.status(404).json({ error: "Not Found" });
   });
-  authorizeRoutes(protectedRoutes, (employeeId) => isActiveAdministrator(db, employeeId));
+  authorizeRoutes(protectedRoutes, {
+    isActiveAdministrator: (employeeId) => isActiveAdministrator(db, employeeId),
+    isSessionActive: sessions.isActive,
+  });
   app.use(protectedRoutes);
 
   const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {

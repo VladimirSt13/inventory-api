@@ -213,6 +213,12 @@ export function createSessions(db: Db, jwtSecret: string) {
         .run();
     },
 
+    /** Whether the session exists and has neither been ended nor expired. */
+    isActive(sessionId: number): boolean {
+      const session = db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
+      return session !== undefined && !session.revokedAt && session.expiresAt > new Date();
+    },
+
     /** Returns the claims of a valid access token, or null if it is invalid or expired. */
     async verifyAccessToken(token: string): Promise<AccessClaims | null> {
       try {
