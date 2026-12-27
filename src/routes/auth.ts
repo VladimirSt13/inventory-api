@@ -2,7 +2,7 @@ import express, { Router } from "express";
 import { openToStorekeepers } from "../auth/authorization.js";
 import type { LoginRateLimiter } from "../auth/login-rate-limiter.js";
 import type { Db } from "../db/client.js";
-import { findEmployeeById, verifyCredentials } from "../employees/employee.js";
+import { EmployeeError, findEmployeeById, verifyCredentials } from "../employees/employee.js";
 import type { Sessions } from "../sessions/session.js";
 
 type LoginBody =
@@ -29,6 +29,19 @@ function parseLoginBody(body: unknown): LoginBody | null {
     return { kind: "refreshToken", refreshToken: b.refreshToken };
   }
   return null;
+}
+
+function parseChangePasswordBody(body: unknown) {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return null;
+  const { currentPassword, newPassword } = body as Record<string, unknown>;
+  if (
+    !hasExactKeys(body, ["currentPassword", "newPassword"]) ||
+    typeof currentPassword !== "string" ||
+    typeof newPassword !== "string"
+  ) {
+    return null;
+  }
+  return { currentPassword, newPassword };
 }
 
 /** POST /auth/login: public. */
@@ -90,6 +103,32 @@ export function authRouter(db: Db, sessions: Sessions) {
   router.post("/auth/logout", openToStorekeepers, (req, res) => {
     sessions.end(req.auth!.sessionId);
     res.status(204).end();
+  });
+
+  router.post("/auth/change-password", openToStorekeepers, async (req, res) => {
+    const body = parseChangePasswordBody(req.body);
+    if (!body) {
+      res.status(400).json({ error: "Bad Request" });
+      return;
+    }
+    try {
+      const result = await sessions.changePassword(
+        req.auth!,
+        body.currentPassword,
+        body.newPassword,
+      );
+      if (result.ok) {
+        res.status(200).json(result.pair);
+      } else if (result.reason === "session ended") {
+        res.status(401).json({ error: "Unauthorized" });
+      } else {
+        // Not 401: a client treats 401 as an expired access token.
+        res.status(400).json({ error: "Invalid current password" });
+      }
+    } catch (err) {
+      if (!(err instanceof EmployeeError)) throw err;
+      res.status(400).json({ error: "Bad Request" });
+    }
   });
 
   return router;

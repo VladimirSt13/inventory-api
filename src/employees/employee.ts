@@ -153,9 +153,40 @@ export async function verifyCredentials(
     return null;
   }
   if (!(await verifyPassword(password, row.passwordHash))) return null;
-  // Read again: the Employee may have been deactivated while the password was checked.
-  const current = findEmployeeById(db, row.id);
-  return current?.active ? current : null;
+  // Read again: while the password was checked, the Employee may have been deactivated or
+  // the password changed. Both have already ended the sessions, so no new one may start.
+  const current = findByUsername(db, username);
+  return current?.active && current.passwordHash === row.passwordHash ? toEmployee(current) : null;
+}
+
+/**
+ * Checks the current password of an Employee and hashes the new one. Returns null if the
+ * current password is wrong, otherwise a function that saves the new password.
+ *
+ * Hashing is async and a database transaction is not, so the caller runs the returned
+ * function inside its transaction. It returns null, and saves nothing, if the password
+ * changed after the check.
+ */
+export async function prepareOwnPasswordChange(
+  db: Db,
+  employeeId: number,
+  currentPassword: string,
+  newPassword: string,
+): Promise<(() => Employee | null) | null> {
+  validatePassword(newPassword);
+  const row = db.select().from(employees).where(eq(employees.id, employeeId)).get();
+  if (!row || !(await verifyPassword(currentPassword, row.passwordHash))) return null;
+  const passwordHash = await hashPassword(newPassword);
+
+  return () => {
+    const updated = db
+      .update(employees)
+      .set({ passwordHash, passwordChangeRequired: false })
+      .where(and(eq(employees.id, employeeId), eq(employees.passwordHash, row.passwordHash)))
+      .returning()
+      .get();
+    return updated ? toEmployee(updated) : null;
+  };
 }
 
 /**
