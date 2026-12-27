@@ -8,6 +8,7 @@ import {
   prepareOwnPasswordChange,
   type Employee,
   type Role,
+  type VerifiedEmployee,
 } from "../employees/employee.js";
 
 const ACCESS_TOKEN_LIFETIME_MS = 15 * 60 * 1000;
@@ -82,7 +83,7 @@ export function createSessions(db: Db, jwtSecret: string) {
      * Starts a new session after a sign-in with a password. Returns null if the sign-in
      * is no longer valid: the Employee may have changed since the password was checked.
      */
-    async start(employee: Employee): Promise<TokenPair | null> {
+    async start(verified: VerifiedEmployee): Promise<TokenPair | null> {
       const now = new Date();
       // At sign-in the 7-day window is inside the 30-day cap; the cap matters on refresh.
       const expiresAt = new Date(
@@ -95,8 +96,8 @@ export function createSessions(db: Db, jwtSecret: string) {
       // second case endAllSessions finds the session.
       const result = db.transaction(
         (tx) => {
-          const current = findEmployeeById(db, employee.id);
-          if (!current?.active) return null;
+          const current = verified();
+          if (!current) return null;
           const session = tx
             .insert(sessions)
             .values({ employeeId: current.id, createdAt: now, expiresAt })

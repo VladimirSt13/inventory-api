@@ -48,6 +48,7 @@ node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'
 | `npm run db:migrate`  | Applies the migrations in `drizzle/` to `DB_FILE`  |
 | `npm run employee:create -- <username> --role <role>` | Creates an Employee (see below) |
 | `npm run employee:deactivate -- <username>` | Deactivates an Employee (see below) |
+| `npm run employee:reset-password -- <username>` | Resets a password to a temporary one (see below) |
 
 The server does not apply migrations at startup. Run `npm run db:migrate` yourself.
 
@@ -80,6 +81,20 @@ Use it for an Employee who left. The command marks the Employee as deactivated a
 - The command refuses to deactivate the last active Administrator with an error message and exits with code 1, so that the shop always has an Employee who can manage the others.
 - To activate the Employee again, use [`POST /employees/:id/activate`](#post-employeesidactivate).
 
+### Reset a password
+
+```sh
+npm run employee:reset-password -- alice
+```
+
+Use it for an Employee who forgot the password. The command asks for the new password twice with a hidden prompt. The new password is temporary (see [Temporary password](#temporary-password)), and all sessions of the Employee end. It uses `DB_FILE` from the environment or `.env`. The server can keep running.
+
+- Password: at least 8 characters.
+- Access tokens that were already issued stay valid until they expire (at most 15 minutes).
+- A Deactivated Employee stays deactivated.
+- A reset does not clear failed logins. If login is blocked with `429`, the Employee waits up to 15 minutes, or you restart the server.
+- The username works in any letter case. For an unknown username or invalid input, the command prints an error message and exits with code 1.
+
 ## API
 
 ### `GET /health`
@@ -102,7 +117,7 @@ Only `GET /health` and `POST /auth/login` work without authentication. Every oth
 Every Employee has exactly one Role:
 
 - `administrator`: manages other Employees and can use every route.
-- `storekeeper`: works with the goods and can use only the routes that are opened to Storekeepers: `GET /auth/me` and `POST /auth/logout`.
+- `storekeeper`: works with the goods and can use only the routes that are opened to Storekeepers: `GET /auth/me`, `POST /auth/logout` and `POST /auth/change-password`.
 
 A Storekeeper on a route for Administrators gets `403 {"error":"Forbidden"}`. An unknown route gives `404` for both Roles. The Role is part of the access token, so a change of Role takes effect at the next login or refresh.
 
@@ -116,6 +131,17 @@ router.post("/items", handler); // Administrators only
 ```
 
 The rule covers routes (`router.get`, `router.post`, ...). Do not answer requests from `router.use` handlers: they are not checked.
+
+### Temporary password
+
+A password that was reset is temporary: the person who set it knows it. The Employee must change it with [`POST /auth/change-password`](#post-authchange-password).
+
+- Login with a temporary password works and returns `"passwordChangeRequired": true`.
+- Until the change, only `POST /auth/change-password`, `POST /auth/logout` and `GET /auth/me` work. Any other existing route gives `403 {"error":"Password change required"}`, for both Roles. An unknown route gives `404`.
+- The new password must differ from the temporary one.
+- The change returns new tokens that work for the other routes. The state is part of the access token, so an old access token stays limited.
+
+New routes are closed for a temporary password by default. The marker `openWithTemporaryPassword` in `src/auth/authorization.ts` opens a route; use it together with `openToStorekeepers` if the route is for both Roles.
 
 ### `POST /auth/login` with a password
 
@@ -187,7 +213,7 @@ curl -X POST http://localhost:3000/auth/change-password \
 
 - `200` with the same fields as login. The current session continues with this new token pair, and its expiry moves as in a login with a refresh token. All other sessions of the Employee end: their refresh tokens give `401 {"error":"Invalid refresh token"}`.
 - `400 {"error":"Invalid current password"}`: the current password is wrong. The password does not change.
-- `400 {"error":"Bad Request"}`: the body is not JSON, has fields other than `currentPassword` and `newPassword`, a field is not a string, or the new password has fewer than 8 characters.
+- `400 {"error":"Bad Request"}`: the body is not JSON, has fields other than `currentPassword` and `newPassword`, a field is not a string, or the new password has fewer than 8 characters. Also if the current password is [temporary](#temporary-password) and the new password is the same.
 - `401 {"error":"Unauthorized"}`: no, invalid or expired access token, or the session has already ended (for example after logout). The password does not change.
 
 The client must replace both stored tokens. The previous refresh token of the current session counts as used: if it is presented again, the whole session is revoked. Access tokens that were already issued, also in the other sessions, stay valid until they expire (at most 15 minutes).
@@ -266,12 +292,14 @@ src/
   sessions/session.ts     Session module: sessions, access and refresh tokens
   auth/middleware.ts      Rejects requests without a valid access token
   auth/login-rate-limiter.ts  Counts failed logins with a password per username
-  auth/authorization.ts   Checks the Role on every route; marker openToStorekeepers
+  auth/authorization.ts   Checks the Role and the temporary password on every route; markers
   routes/health.ts        GET /health
   routes/auth.ts          POST /auth/login, GET /auth/me, POST /auth/logout, POST /auth/change-password
   routes/employees.ts     GET /employees, PATCH /employees/:id, POST /employees/:id/deactivate and /activate
   cli/employee-create.ts  CLI command employee:create
   cli/employee-deactivate.ts  CLI command employee:deactivate
+  cli/employee-reset-password.ts  CLI command employee:reset-password
+  cli/shared.ts           Hidden password prompt and error messages for the CLI commands
 tests/              Tests; each test file uses an in-memory database
 drizzle/            Generated migrations
 docs/agents/        Configuration for the agent skills

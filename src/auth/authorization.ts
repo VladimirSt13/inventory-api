@@ -11,6 +11,14 @@ export function openToStorekeepers(_req: unknown, _res: unknown, next: () => voi
 }
 
 /**
+ * Marker: keeps a route open to an Employee who has not changed a temporary password yet.
+ * It does not replace `openToStorekeepers`; the Role is checked as well.
+ */
+export function openWithTemporaryPassword(_req: unknown, _res: unknown, next: () => void): void {
+  next();
+}
+
+/**
  * Puts the authorization check in front of the handlers of every route in `router`,
  * nested routers included. Call it once, after all routes are added.
  *
@@ -31,7 +39,10 @@ export function authorizeRoutes(router: Router): void {
       const markers = handlers
         .filter((other) => !other.method || other.method === method)
         .map((other) => other.handle as unknown);
-      return { openToStorekeepers: markers.includes(openToStorekeepers) };
+      return {
+        openToStorekeepers: markers.includes(openToStorekeepers),
+        openWithTemporaryPassword: markers.includes(openWithTemporaryPassword),
+      };
     });
     handlers.forEach((handler, i) => {
       const original = handler.handle;
@@ -52,8 +63,11 @@ export function authorizeRoutes(router: Router): void {
 /** Why the caller may not use a route with these markers, or null. The first reason wins. */
 function refusal(
   auth: AccessClaims | undefined,
-  route: { openToStorekeepers: boolean },
+  route: { openToStorekeepers: boolean; openWithTemporaryPassword: boolean },
 ): string | null {
+  if (auth?.passwordChangeRequired && !route.openWithTemporaryPassword) {
+    return "Password change required";
+  }
   if (auth?.role !== "administrator" && !route.openToStorekeepers) return "Forbidden";
   return null;
 }
