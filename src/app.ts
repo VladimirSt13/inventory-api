@@ -22,10 +22,11 @@ export function createApp(db: Db, config: AppConfig) {
   app.use(loginRouter(db, sessions, createLoginRateLimiter()));
 
   // Needs an access token, and the Role Administrator unless a route is marked otherwise.
+  // A route that reads a body parses it itself with `express.json()`, after its markers, so
+  // that a bad body does not hide a 403 or 404 answer.
   // Ends with the 404 answer, so a route mounted after it by mistake is never reached.
   const protectedRoutes = Router();
   protectedRoutes.use(authenticate(sessions));
-  protectedRoutes.use(express.json());
   protectedRoutes.use(authRouter(db, sessions));
   protectedRoutes.use(employeesRouter(db));
   protectedRoutes.use((_req, res) => {
@@ -35,8 +36,9 @@ export function createApp(db: Db, config: AppConfig) {
   app.use(protectedRoutes);
 
   const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
-    // A body that is not valid JSON is a client error.
-    if (err?.type === "entity.parse.failed") {
+    // Express gives client errors a 4xx status: a body that is not valid JSON or is too
+    // large, a path that cannot be decoded.
+    if (err?.status >= 400 && err?.status < 500) {
       res.status(400).json({ error: "Bad Request" });
       return;
     }

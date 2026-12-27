@@ -5,10 +5,11 @@ import type { Db } from "../db/client.js";
 import { refreshTokens, sessions } from "../db/schema.js";
 import {
   findEmployeeById,
+  isRole,
   prepareOwnPasswordChange,
   type Employee,
+  type ReadVerifiedEmployee,
   type Role,
-  type VerifiedEmployee,
 } from "../employees/employee.js";
 
 const ACCESS_TOKEN_LIFETIME_MS = 15 * 60 * 1000;
@@ -55,6 +56,21 @@ export function createSessions(db: Db, jwtSecret: string) {
     return { token, expiresAt: new Date(expSeconds * 1000) };
   }
 
+  /** Issues an access token and puts it together with the refresh token of the session. */
+  async function issueTokenPair(
+    issued: { employee: Employee; sessionId: number; refreshToken: string; expiresAt: Date },
+    now: Date,
+  ): Promise<TokenPair> {
+    const access = await issueAccessToken(issued.employee, issued.sessionId, now);
+    return {
+      accessToken: access.token,
+      accessTokenExpiresAt: access.expiresAt.toISOString(),
+      refreshToken: issued.refreshToken,
+      refreshTokenExpiresAt: issued.expiresAt.toISOString(),
+      passwordChangeRequired: issued.employee.passwordChangeRequired,
+    };
+  }
+
   /**
    * Replaces the refresh token of a session that has not ended and moves its expiry.
    * Run it inside a transaction.
@@ -83,7 +99,7 @@ export function createSessions(db: Db, jwtSecret: string) {
      * Starts a new session after a sign-in with a password. Returns null if the sign-in
      * is no longer valid: the Employee may have changed since the password was checked.
      */
-    async start(verified: VerifiedEmployee): Promise<TokenPair | null> {
+    async start(verified: ReadVerifiedEmployee): Promise<TokenPair | null> {
       const now = new Date();
       // At sign-in the 7-day window is inside the 30-day cap; the cap matters on refresh.
       const expiresAt = new Date(
@@ -106,20 +122,11 @@ export function createSessions(db: Db, jwtSecret: string) {
           tx.insert(refreshTokens)
             .values({ sessionId: session.id, tokenHash: hashToken(refreshToken), issuedAt: now })
             .run();
-          return { sessionId: session.id, employee: current };
+          return { sessionId: session.id, employee: current, refreshToken, expiresAt };
         },
         { behavior: "immediate" },
       );
-      if (!result) return null;
-
-      const access = await issueAccessToken(result.employee, result.sessionId, now);
-      return {
-        accessToken: access.token,
-        accessTokenExpiresAt: access.expiresAt.toISOString(),
-        refreshToken,
-        refreshTokenExpiresAt: expiresAt.toISOString(),
-        passwordChangeRequired: result.employee.passwordChangeRequired,
-      };
+      return result && issueTokenPair(result, now);
     },
 
     /**
@@ -128,35 +135,35 @@ export function createSessions(db: Db, jwtSecret: string) {
      */
     async refresh(refreshToken: string): Promise<TokenPair | null> {
       const now = new Date();
-      const result = db.transaction((tx) => {
-        const presented = tx
-          .select()
-          .from(refreshTokens)
-          .where(eq(refreshTokens.tokenHash, hashToken(refreshToken)))
-          .get();
-        if (!presented) return null;
-        const session = tx.select().from(sessions).where(eq(sessions.id, presented.sessionId)).get();
-        if (!session || session.revokedAt || session.expiresAt <= now) return null;
-        if (presented.usedAt) {
-          // A used token is presented again: it may be stolen, so end the whole session.
-          tx.update(sessions).set({ revokedAt: now }).where(eq(sessions.id, session.id)).run();
-          return null;
-        }
-        const employee = findEmployeeById(db, session.employeeId);
-        if (!employee?.active) return null;
+      // Immediate: takes the write lock before the read. A transaction that starts with a
+      // read fails at its first write, without waiting, if another process holds the lock.
+      const result = db.transaction(
+        (tx) => {
+          const presented = tx
+            .select()
+            .from(refreshTokens)
+            .where(eq(refreshTokens.tokenHash, hashToken(refreshToken)))
+            .get();
+          if (!presented) return null;
+          const session = tx
+            .select()
+            .from(sessions)
+            .where(eq(sessions.id, presented.sessionId))
+            .get();
+          if (!session || session.revokedAt || session.expiresAt <= now) return null;
+          if (presented.usedAt) {
+            // A used token is presented again: it may be stolen, so end the whole session.
+            tx.update(sessions).set({ revokedAt: now }).where(eq(sessions.id, session.id)).run();
+            return null;
+          }
+          const employee = findEmployeeById(db, session.employeeId);
+          if (!employee?.active) return null;
 
-        return { sessionId: session.id, employee, ...rotateRefreshToken(session, now) };
-      });
-      if (!result) return null;
-
-      const access = await issueAccessToken(result.employee, result.sessionId, now);
-      return {
-        accessToken: access.token,
-        accessTokenExpiresAt: access.expiresAt.toISOString(),
-        refreshToken: result.refreshToken,
-        refreshTokenExpiresAt: result.expiresAt.toISOString(),
-        passwordChangeRequired: result.employee.passwordChangeRequired,
-      };
+          return { sessionId: session.id, employee, ...rotateRefreshToken(session, now) };
+        },
+        { behavior: "immediate" },
+      );
+      return result && issueTokenPair(result, now);
     },
 
     /**
@@ -187,23 +194,12 @@ export function createSessions(db: Db, jwtSecret: string) {
           const employee = save();
           if (!employee) return "invalid current password" as const;
           endAllSessions(db, employeeId, { exceptSessionId: sessionId });
-          return { employee, ...rotateRefreshToken(session, now) };
+          return { sessionId, employee, ...rotateRefreshToken(session, now) };
         },
         { behavior: "immediate" },
       );
       if (typeof result === "string") return { ok: false, reason: result };
-
-      const access = await issueAccessToken(result.employee, sessionId, now);
-      return {
-        ok: true,
-        pair: {
-          accessToken: access.token,
-          accessTokenExpiresAt: access.expiresAt.toISOString(),
-          refreshToken: result.refreshToken,
-          refreshTokenExpiresAt: result.expiresAt.toISOString(),
-          passwordChangeRequired: result.employee.passwordChangeRequired,
-        },
-      };
+      return { ok: true, pair: await issueTokenPair(result, now) };
     },
 
     /**
@@ -226,7 +222,7 @@ export function createSessions(db: Db, jwtSecret: string) {
         const { role, sid, passwordChangeRequired } = payload;
         if (
           !Number.isInteger(employeeId) ||
-          (role !== "administrator" && role !== "storekeeper") ||
+          !isRole(role) ||
           typeof sid !== "number" ||
           typeof passwordChangeRequired !== "boolean" ||
           typeof payload.exp !== "number"

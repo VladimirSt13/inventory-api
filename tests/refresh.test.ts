@@ -1,6 +1,11 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Worker } from "node:worker_threads";
+import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import request from "supertest";
-import type { Db } from "../src/db/client.js";
+import { createDb, type Db } from "../src/db/client.js";
 import { employees } from "../src/db/schema.js";
 import { createEmployee } from "../src/employees/employee.js";
 import { createTestApp, createTestDb } from "./helpers.js";
@@ -151,5 +156,66 @@ describe("POST /auth/login with a refresh token", () => {
 
     expect(res.status).toBe(401);
     expect(res.body).toEqual({ error: "Invalid refresh token" });
+  });
+});
+
+// Stands for another process (the CLI) that writes to the database. It takes the write
+// lock, reports it, and commits a moment after the refresh starts its transaction.
+const LOCK_HOLDER = `
+  const { parentPort, workerData } = require("node:worker_threads");
+  const Database = require("better-sqlite3");
+  const db = new Database(workerData.file);
+  const signal = new Int32Array(workerData.signal);
+  db.exec("begin immediate");
+  parentPort.postMessage("locked");
+  Atomics.wait(signal, 0, 0, 5000);
+  Atomics.wait(signal, 1, 0, 100);
+  db.exec("commit");
+  db.close();
+`;
+
+describe("POST /auth/login with a refresh token while another process writes", () => {
+  let dir: string;
+  let db: Db;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "inventory-api-"));
+    db = createDb(join(dir, "test.db"));
+    migrate(db, { migrationsFolder: "./drizzle" });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    db.$client.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("waits for the write lock instead of failing", async () => {
+    await createEmployee(db, { username: "alice", password: "correct horse", role: "administrator" });
+    const app = createTestApp(db);
+    const { refreshToken } = await logInWithPassword(app);
+
+    const signal = new SharedArrayBuffer(8);
+    const worker = new Worker(LOCK_HOLDER, {
+      eval: true,
+      workerData: { file: join(dir, "test.db"), signal },
+    });
+    const exited = new Promise((resolve) => worker.once("exit", resolve));
+    await new Promise((resolve, reject) => {
+      worker.once("message", resolve);
+      worker.once("error", reject);
+    });
+    const transaction = db.transaction.bind(db);
+    vi.spyOn(db, "transaction").mockImplementationOnce((...args) => {
+      const flags = new Int32Array(signal);
+      Atomics.store(flags, 0, 1);
+      Atomics.notify(flags, 0);
+      return transaction(...args);
+    });
+
+    const res = await logInWithRefreshToken(app, refreshToken);
+    await exited;
+
+    expect(res.status).toBe(200);
   });
 });

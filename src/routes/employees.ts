@@ -1,4 +1,4 @@
-import { type Response, Router } from "express";
+import express, { type Response, Router } from "express";
 import type { Db } from "../db/client.js";
 import {
   activateEmployee,
@@ -8,6 +8,7 @@ import {
   type Employee,
   EmployeeError,
   findEmployeeById,
+  isRole,
   LastAdministratorError,
   listEmployees,
   resetPassword,
@@ -15,6 +16,7 @@ import {
   UsernameTakenError,
   validateRole,
 } from "../employees/employee.js";
+import { hasExactKeys } from "./request-body.js";
 
 /** Returns null if the text is not a possible id, so that the caller can answer 404. */
 function parseId(text: string): number | null {
@@ -24,17 +26,15 @@ function parseId(text: string): number | null {
 
 /** The body must be exactly `{role}` with a known Role. */
 function parseRoleBody(body: unknown): Role | null {
-  if (typeof body !== "object" || body === null || Object.keys(body).length !== 1) return null;
-  const { role } = body as Record<string, unknown>;
-  return role === "administrator" || role === "storekeeper" ? role : null;
+  return hasExactKeys(body, ["role"]) && isRole(body.role) ? body.role : null;
 }
 
 /** The body must be exactly `{username, password, role}`, all strings. */
 function parseNewEmployeeBody(
   body: unknown,
 ): { username: string; password: string; role: string } | null {
-  if (typeof body !== "object" || body === null || Object.keys(body).length !== 3) return null;
-  const { username, password, role } = body as Record<string, unknown>;
+  if (!hasExactKeys(body, ["username", "password", "role"])) return null;
+  const { username, password, role } = body;
   return typeof username === "string" && typeof password === "string" && typeof role === "string"
     ? { username, password, role }
     : null;
@@ -42,9 +42,14 @@ function parseNewEmployeeBody(
 
 /** The body must be exactly `{password}` with a string. */
 function parsePasswordBody(body: unknown): string | null {
-  if (typeof body !== "object" || body === null || Object.keys(body).length !== 1) return null;
-  const { password } = body as Record<string, unknown>;
-  return typeof password === "string" ? password : null;
+  return hasExactKeys(body, ["password"]) && typeof body.password === "string"
+    ? body.password
+    : null;
+}
+
+/** The Employee as the API shows it. */
+function toResponseBody({ id, username, role, active }: Employee) {
+  return { id, username, role, active };
 }
 
 /** Management of Employees. No route is marked, so all are for Administrators only. */
@@ -55,7 +60,7 @@ export function employeesRouter(db: Db) {
     res.status(200).json(listEmployees(db));
   });
 
-  router.post("/employees", async (req, res) => {
+  router.post("/employees", express.json(), async (req, res) => {
     const input = parseNewEmployeeBody(req.body);
     if (!input) {
       res.status(400).json({ error: "Bad Request" });
@@ -70,12 +75,7 @@ export function employeesRouter(db: Db) {
         role,
         temporaryPassword: true,
       });
-      res.status(201).json({
-        id: employee.id,
-        username: employee.username,
-        role: employee.role,
-        active: employee.active,
-      });
+      res.status(201).json(toResponseBody(employee));
     } catch (err) {
       if (!(err instanceof EmployeeError)) throw err;
       if (err instanceof UsernameTakenError) {
@@ -86,25 +86,21 @@ export function employeesRouter(db: Db) {
     }
   });
 
-  router.patch("/employees/:id", (req, res) => {
+  router.patch("/employees/:id", express.json(), (req, res) => {
     const role = parseRoleBody(req.body);
     if (!role) {
       res.status(400).json({ error: "Bad Request" });
       return;
     }
-    const id = parseId(req.params.id);
-    if (id === req.auth!.employeeId) {
+    const employee = findOr404(req.params.id, res);
+    if (!employee) return;
+    if (employee.id === req.auth!.employeeId) {
       res.status(409).json({ error: "Cannot change own role" });
       return;
     }
     try {
-      const employee = id === null ? undefined : changeRole(db, id, role);
-      if (!employee) {
-        res.status(404).json({ error: "Not Found" });
-        return;
-      }
-      const { username, active } = employee;
-      res.status(200).json({ id: employee.id, username, role: employee.role, active });
+      // Not undefined: the Employee was found above, and records are never deleted.
+      res.status(200).json(toResponseBody(changeRole(db, employee.id, role)!));
     } catch (err) {
       if (!(err instanceof LastAdministratorError)) throw err;
       res.status(409).json({ error: "Cannot remove last Administrator" });
@@ -143,7 +139,7 @@ export function employeesRouter(db: Db) {
     res.status(204).end();
   });
 
-  router.post("/employees/:id/reset-password", async (req, res) => {
+  router.post("/employees/:id/reset-password", express.json(), async (req, res) => {
     const password = parsePasswordBody(req.body);
     if (password === null) {
       res.status(400).json({ error: "Bad Request" });

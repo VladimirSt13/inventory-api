@@ -1,0 +1,70 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import request from "supertest";
+import type { Db } from "../src/db/client.js";
+import { createEmployee } from "../src/employees/employee.js";
+import { createTestApp, createTestDb } from "./helpers.js";
+
+type App = ReturnType<typeof createTestApp>;
+
+const password = "correct horse";
+
+async function logIn(app: App, username: string): Promise<string> {
+  const res = await request(app).post("/auth/login").send({ username, password });
+  expect(res.status).toBe(200);
+  return `Bearer ${res.body.accessToken}`;
+}
+
+describe("requests that Express refuses", () => {
+  let db: Db;
+  let app: App;
+
+  beforeEach(async () => {
+    db = createTestDb();
+    app = createTestApp(db);
+    await createEmployee(db, { username: "alice", password, role: "administrator" });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    db.$client.close();
+  });
+
+  it("returns 400 for a body over the size limit and does not log it", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await request(app)
+      .post("/auth/login")
+      .send({ username: "alice", password: "x".repeat(200_000) });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: "Bad Request" });
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 for a path that cannot be decoded and does not log it", async () => {
+    const authorization = await logIn(app, "alice");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await request(app)
+      .post("/employees/%zz/activate")
+      .set("Authorization", authorization);
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: "Bad Request" });
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("still returns 500 for an unexpected error and logs it", async () => {
+    const authorization = await logIn(app, "alice");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(db, "select").mockImplementation(() => {
+      throw new Error("disk failure");
+    });
+
+    const res = await request(app).get("/employees").set("Authorization", authorization);
+
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ error: "Internal Server Error" });
+    expect(log).toHaveBeenCalledOnce();
+  });
+});
