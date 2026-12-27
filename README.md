@@ -184,6 +184,27 @@ curl http://localhost:3000/employees -H "Authorization: Bearer <accessToken>"
 - `401 {"error":"Unauthorized"}`: no, invalid or expired access token.
 - `403 {"error":"Forbidden"}`: the signed-in Employee is a Storekeeper.
 
+### `PATCH /employees/:id`
+
+Administrator only. Changes the Role of another Employee.
+
+```sh
+curl -X PATCH http://localhost:3000/employees/2 \
+  -H "Authorization: Bearer <accessToken>" \
+  -H "Content-Type: application/json" \
+  -d '{"role":"administrator"}'
+```
+
+- `200 {"id": 2, "username": "bob", "role": "administrator", "active": true}`
+- `400 {"error":"Bad Request"}`: the body is not exactly `{role}` with `administrator` or `storekeeper`.
+- `401 {"error":"Unauthorized"}`: no, invalid or expired access token.
+- `403 {"error":"Forbidden"}`: the signed-in Employee is a Storekeeper.
+- `404 {"error":"Not Found"}`: there is no Employee with this id.
+- `409 {"error":"Cannot change own role"}`: the id is your own.
+- `409 {"error":"Cannot remove last Administrator"}`: no active Administrator would remain. This can happen when two Administrators demote each other, because a demoted Administrator keeps the old access token for up to 15 minutes.
+
+The new Role takes effect when the access token of that Employee is renewed (login with the refresh token or with the password). An access token that was already issued keeps the old Role until it expires, for at most 15 minutes. The sessions of the Employee do not end.
+
 ## Project structure
 
 ```
@@ -200,7 +221,7 @@ src/
   auth/authorization.ts   Checks the Role on every route; marker openToStorekeepers
   routes/health.ts        GET /health
   routes/auth.ts          POST /auth/login, GET /auth/me, POST /auth/logout
-  routes/employees.ts     GET /employees
+  routes/employees.ts     GET /employees, PATCH /employees/:id
   cli/employee-create.ts  CLI command employee:create
   cli/employee-deactivate.ts  CLI command employee:deactivate
 tests/              Tests; each test file uses an in-memory database
