@@ -3,6 +3,7 @@ import { authorizeRoutes } from "./auth/authorization.js";
 import { createLoginRateLimiter } from "./auth/login-rate-limiter.js";
 import { authenticate } from "./auth/middleware.js";
 import type { Db } from "./db/client.js";
+import { isActiveAdministrator } from "./employees/employee.js";
 import { authRouter, loginRouter } from "./routes/auth.js";
 import { employeesRouter } from "./routes/employees.js";
 import { healthRouter } from "./routes/health.js";
@@ -32,7 +33,7 @@ export function createApp(db: Db, config: AppConfig) {
   protectedRoutes.use((_req, res) => {
     res.status(404).json({ error: "Not Found" });
   });
-  authorizeRoutes(protectedRoutes);
+  authorizeRoutes(protectedRoutes, (employeeId) => isActiveAdministrator(db, employeeId));
   app.use(protectedRoutes);
 
   const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {

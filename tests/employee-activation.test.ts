@@ -85,7 +85,7 @@ describe("Deactivate and activate through the API", () => {
       expect(res.body).toEqual({ error: "Cannot deactivate self" });
     });
 
-    it("refuses the last active Administrator to a caller who was deactivated", async () => {
+    it("refuses a caller who was deactivated", async () => {
       const { id: carolId } = await createEmployee(db, {
         username: "carol",
         password,
@@ -97,8 +97,8 @@ describe("Deactivate and activate through the API", () => {
       // Carol's access token is still valid for up to 15 minutes.
       const res = await post(`/employees/${aliceId}/deactivate`, carol);
 
-      expect(res.status).toBe(409);
-      expect(res.body).toEqual({ error: "Cannot remove last Administrator" });
+      expect(res.status).toBe(403);
+      expect(res.body).toEqual({ error: "Forbidden" });
       expect((await logIn("alice")).status).toBe(200);
     });
   });

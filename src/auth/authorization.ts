@@ -25,11 +25,20 @@ export function openWithTemporaryPassword(_req: unknown, _res: unknown, next: ()
  * The check runs only when a route matches, so an unknown route still gets 404.
  * It covers routes (`router.get`, `router.post`, ...), not handlers added with
  * `router.use`; do not answer requests from those.
+ *
+ * `isActiveAdministrator` reads the current state of the Employee. It is asked only on
+ * routes for Administrators: an old access token must not be enough to manage Employees,
+ * or a Deactivated Employee could activate themselves with it (ADR 0001).
  */
-export function authorizeRoutes(router: Router): void {
+export function authorizeRoutes(
+  router: Router,
+  isActiveAdministrator: (employeeId: number) => boolean,
+): void {
   for (const layer of router.stack) {
     if (!layer.route) {
-      if ("stack" in layer.handle) authorizeRoutes(layer.handle as Router);
+      if ("stack" in layer.handle) {
+        authorizeRoutes(layer.handle as Router, isActiveAdministrator);
+      }
       continue;
     }
     const handlers = layer.route.stack;
@@ -48,7 +57,7 @@ export function authorizeRoutes(router: Router): void {
       const original = handler.handle;
       if (original.length > 3) return; // An error handler; it runs only after a check.
       handler.handle = (req: Request, res: Response, next: NextFunction) => {
-        const reason = refusal(req.auth, routeMarkers[i]!);
+        const reason = refusal(req.auth, routeMarkers[i]!, isActiveAdministrator);
         if (reason) {
           res.status(403).json({ error: reason });
           return;
@@ -64,10 +73,12 @@ export function authorizeRoutes(router: Router): void {
 function refusal(
   auth: AccessClaims | undefined,
   route: { openToStorekeepers: boolean; openWithTemporaryPassword: boolean },
+  isActiveAdministrator: (employeeId: number) => boolean,
 ): string | null {
   if (auth?.passwordChangeRequired && !route.openWithTemporaryPassword) {
     return "Password change required";
   }
-  if (auth?.role !== "administrator" && !route.openToStorekeepers) return "Forbidden";
+  if (route.openToStorekeepers) return null;
+  if (auth?.role !== "administrator" || !isActiveAdministrator(auth.employeeId)) return "Forbidden";
   return null;
 }

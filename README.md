@@ -128,7 +128,9 @@ Every Employee has exactly one Role:
 - `administrator`: manages other Employees and can use every route.
 - `storekeeper`: works with the goods and can use only the routes that are opened to Storekeepers: `GET /auth/me`, `POST /auth/logout` and `POST /auth/change-password`.
 
-A Storekeeper on a route for Administrators gets `403 {"error":"Forbidden"}`. An unknown route gives `404` for both Roles. The Role is part of the access token, so a change of Role takes effect at the next login or refresh.
+A Storekeeper on a route for Administrators gets `403 {"error":"Forbidden"}`. An unknown route gives `404` for both Roles. The Role is part of the access token, so a new Administrator can use the routes for Administrators after the next login or refresh.
+
+On routes for Administrators the server also checks in the database that the Employee is active and still an Administrator. An Administrator who was deactivated or demoted gets `403 {"error":"Forbidden"}` there at once, also with an access token that has not expired. Without this check they could activate themselves or add a new Administrator with it.
 
 **New routes are for Administrators only by default.** Add the router to `protectedRoutes` in `src/app.ts`. To open a route to Storekeepers, put the marker `openToStorekeepers` before its handler:
 
@@ -275,9 +277,9 @@ curl -X PATCH http://localhost:3000/employees/2 \
 - `403 {"error":"Forbidden"}`: the signed-in Employee is a Storekeeper.
 - `404 {"error":"Not Found"}`: there is no Employee with this id.
 - `409 {"error":"Cannot change own role"}`: the id is your own.
-- `409 {"error":"Cannot remove last Administrator"}`: no active Administrator would remain. This can happen when two Administrators demote each other, because a demoted Administrator keeps the old access token for up to 15 minutes.
+- `409 {"error":"Cannot remove last Administrator"}`: no active Administrator would remain. This can happen only if you are deactivated from the command line at the same moment.
 
-The new Role takes effect when the access token of that Employee is renewed (login with the refresh token or with the password). An access token that was already issued keeps the old Role until it expires, for at most 15 minutes. The sessions of the Employee do not end.
+A demoted Administrator loses the routes for Administrators at once. A promoted Storekeeper gets them when the access token is renewed (login with the refresh token or with the password), after at most 15 minutes. The sessions of the Employee do not end.
 
 ### `POST /employees/:id/deactivate`
 
@@ -287,10 +289,10 @@ Administrator only. Deactivates an Employee who left and ends all their sessions
 curl -X POST http://localhost:3000/employees/2/deactivate -H "Authorization: Bearer <accessToken>"
 ```
 
-- `204` without a body. The Employee cannot log in, either with the password or with a refresh token. Access tokens that were already issued stay valid until they expire (at most 15 minutes). A repeated call also gives `204`.
+- `204` without a body. The Employee cannot log in, either with the password or with a refresh token. Access tokens that were already issued stay valid until they expire (at most 15 minutes), but not on routes for Administrators. A repeated call also gives `204`.
 - `404 {"error":"Not Found"}`: no Employee has this id.
 - `409 {"error":"Cannot deactivate self"}`: the id is your own.
-- `409 {"error":"Cannot remove last Administrator"}`: the Employee is the last active Administrator. This can happen only when you were deactivated or lost the Role Administrator, and your access token has not expired yet.
+- `409 {"error":"Cannot remove last Administrator"}`: the Employee is the last active Administrator. This can happen only if you are deactivated from the command line at the same moment.
 - `401 {"error":"Unauthorized"}`: no, invalid or expired access token.
 - `403 {"error":"Forbidden"}`: the signed-in Employee is a Storekeeper.
 

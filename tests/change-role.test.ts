@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import type { Db } from "../src/db/client.js";
-import { createEmployee, deactivateEmployee, type Role } from "../src/employees/employee.js";
+import {
+  changeRole,
+  createEmployee,
+  deactivateEmployee,
+  LastAdministratorError,
+  type Role,
+} from "../src/employees/employee.js";
 import { createTestApp, createTestDb } from "./helpers.js";
 
 const password = "correct horse";
@@ -70,7 +76,7 @@ describe("PATCH /employees/:id", () => {
     expect((await getEmployees(await refresh(carol.refreshToken))).status).toBe(200);
   });
 
-  it("demotes another Administrator, who gets the new Role at the next login with a refresh token", async () => {
+  it("demotes another Administrator, who loses the routes for Administrators at once", async () => {
     const alice = await logIn("alice");
     const bob = await logIn("bob");
 
@@ -78,7 +84,7 @@ describe("PATCH /employees/:id", () => {
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ id: bobId, username: "bob", role: "storekeeper", active: true });
-    expect((await getEmployees(bob.authorization)).status).toBe(200);
+    expect((await getEmployees(bob.authorization)).status).toBe(403);
     expect((await getEmployees(await refresh(bob.refreshToken))).status).toBe(403);
   });
 
@@ -122,19 +128,15 @@ describe("PATCH /employees/:id", () => {
     // Bob's access token still carries the Role Administrator.
     const res = await patch(aliceId, bob.authorization);
 
-    expect(res.status).toBe(409);
-    expect(res.body).toEqual({ error: "Cannot remove last Administrator" });
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ error: "Forbidden" });
     expect((await getEmployees(await refresh(alice.refreshToken))).status).toBe(200);
   });
 
-  it("does not count a Deactivated Employee as another Administrator", async () => {
-    const bob = await logIn("bob");
-    deactivateEmployee(db, "bob");
+  it("refuses in the Employee module to demote the last active Administrator", () => {
+    deactivateEmployee(db, "bob"); // A Deactivated Employee does not count.
 
-    const res = await patch(aliceId, bob.authorization);
-
-    expect(res.status).toBe(409);
-    expect(res.body).toEqual({ error: "Cannot remove last Administrator" });
+    expect(() => changeRole(db, aliceId, "storekeeper")).toThrow(LastAdministratorError);
   });
 
   it.each(["999", "0", "-1", "1.5", "abc", "1e0", "99999999999999999999"])(

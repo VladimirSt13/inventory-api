@@ -9,4 +9,6 @@ Employees sign in with a username and password and get two tokens. The access to
 
 ## Consequences
 
-Logout, deactivation of an Employee, a password reset and a change of Role do not invalidate access tokens that were already issued. Those tokens keep working until they expire, for at most 15 minutes. This gap is accepted. Do not "fix" it by checking the database on every request without revisiting this decision: that removes the reason to use JWTs.
+Logout, deactivation of an Employee, a password reset and a change of Role do not invalidate access tokens that were already issued. Those tokens keep working until they expire, for at most 15 minutes. This gap is accepted, with the exception below. Do not "fix" the rest by checking the database on every request without revisiting this decision: that removes the reason to use JWTs.
+
+**Exception: routes for Administrators only (2026-12-27).** On these routes the server reads the Employee from the database and refuses anyone who is not an active Administrator now. An access token of a deactivated Administrator could otherwise make the 15-minute gap permanent: the holder could activate themselves or add a new Administrator. These routes are called rarely, so the lookup costs little. Routes that are open to Storekeepers keep the stateless check.

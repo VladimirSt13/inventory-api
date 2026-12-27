@@ -144,6 +144,12 @@ export function findEmployeeByUsername(db: Db, username: string): Employee | und
   return row ? toEmployee(row) : undefined;
 }
 
+/** Whether the Employee is an active Administrator now, whatever their access token says. */
+export function isActiveAdministrator(db: Db, id: number): boolean {
+  const employee = findEmployeeById(db, id);
+  return employee !== undefined && employee.active && employee.role === "administrator";
+}
+
 /** All Employees, Deactivated Employees included, in the order they were created. */
 export function listEmployees(db: Db) {
   return db
