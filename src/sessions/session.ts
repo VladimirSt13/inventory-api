@@ -161,18 +161,23 @@ export function createSessions(db: Db, jwtSecret: string) {
       if (!save) return { ok: false, reason: "invalid current password" };
 
       const now = new Date();
-      const result = db.transaction((tx) => {
-        // The access token outlives its session (ADR 0001), but an ended session must not
-        // get new tokens.
-        const session = tx.select().from(sessions).where(eq(sessions.id, sessionId)).get();
-        if (!session || session.revokedAt || session.expiresAt <= now) {
-          return "session ended" as const;
-        }
-        const employee = save();
-        if (!employee) return "invalid current password" as const;
-        endAllSessions(db, employeeId, { exceptSessionId: sessionId });
-        return { employee, ...rotateRefreshToken(session, now) };
-      });
+      // Immediate: takes the write lock before the read, because the CLI can write to the
+      // database from another process.
+      const result = db.transaction(
+        (tx) => {
+          // The access token outlives its session (ADR 0001), but an ended session must not
+          // get new tokens.
+          const session = tx.select().from(sessions).where(eq(sessions.id, sessionId)).get();
+          if (!session || session.revokedAt || session.expiresAt <= now) {
+            return "session ended" as const;
+          }
+          const employee = save();
+          if (!employee) return "invalid current password" as const;
+          endAllSessions(db, employeeId, { exceptSessionId: sessionId });
+          return { employee, ...rotateRefreshToken(session, now) };
+        },
+        { behavior: "immediate" },
+      );
       if (typeof result === "string") return { ok: false, reason: result };
 
       const access = await issueAccessToken(result.employee, sessionId, now);
