@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { employees } from "../db/schema.js";
 import { endAllSessions } from "../sessions/session.js";
@@ -18,6 +18,17 @@ export type Employee = {
 export class EmployeeError extends Error {
   override name = "EmployeeError";
 }
+
+/** The change would leave no active Administrator. */
+export class LastAdministratorError extends EmployeeError {
+  override name = "LastAdministratorError";
+
+  constructor() {
+    super("At least one active Administrator must remain.");
+  }
+}
+
+type Transaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 const USERNAME_PATTERN = /^[A-Za-z0-9._-]{3,32}$/;
 const MIN_PASSWORD_LENGTH = 8;
@@ -145,6 +156,48 @@ export async function verifyCredentials(
   // Read again: the Employee may have been deactivated while the password was checked.
   const current = findEmployeeById(db, row.id);
   return current?.active ? current : null;
+}
+
+/**
+ * Call it in the transaction that takes the Role Administrator or the active state from
+ * an active Administrator. Throws if there is no other active Administrator.
+ */
+function requireAnotherActiveAdministrator(tx: Transaction, employeeId: number): void {
+  const other = tx
+    .select({ id: employees.id })
+    .from(employees)
+    .where(
+      and(
+        eq(employees.role, "administrator"),
+        eq(employees.active, true),
+        ne(employees.id, employeeId),
+      ),
+    )
+    .limit(1)
+    .get();
+  if (!other) throw new LastAdministratorError();
+}
+
+/**
+ * Changes the Role of an Employee. Returns undefined if the id is unknown; throws
+ * LastAdministratorError if no active Administrator would remain. Sessions continue, and
+ * access tokens that were already issued carry the old Role until they expire (ADR 0001).
+ */
+export function changeRole(db: Db, employeeId: number, role: Role): Employee | undefined {
+  // Immediate: takes the write lock before the read, so that no other process (the CLI)
+  // can remove an Administrator between the check and the update.
+  return db.transaction(
+    (tx) => {
+      const current = tx.select().from(employees).where(eq(employees.id, employeeId)).get();
+      if (!current) return undefined;
+      if (current.active && current.role === "administrator" && role !== "administrator") {
+        requireAnotherActiveAdministrator(tx, employeeId);
+      }
+      tx.update(employees).set({ role }).where(eq(employees.id, employeeId)).run();
+      return toEmployee({ ...current, role });
+    },
+    { behavior: "immediate" },
+  );
 }
 
 /**
