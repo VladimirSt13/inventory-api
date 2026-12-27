@@ -1,4 +1,5 @@
 import express, { Router } from "express";
+import { openToStorekeepers } from "../auth/authorization.js";
 import type { LoginRateLimiter } from "../auth/login-rate-limiter.js";
 import type { Db } from "../db/client.js";
 import { findEmployeeById, verifyCredentials } from "../employees/employee.js";
@@ -77,7 +78,7 @@ export function loginRouter(db: Db, sessions: Sessions, rateLimiter: LoginRateLi
 export function authRouter(db: Db, sessions: Sessions) {
   const router = Router();
 
-  router.get("/auth/me", (req, res) => {
+  router.get("/auth/me", openToStorekeepers, (req, res) => {
     const employee = findEmployeeById(db, req.auth!.employeeId);
     if (!employee) {
       res.status(401).json({ error: "Unauthorized" });
@@ -86,7 +87,7 @@ export function authRouter(db: Db, sessions: Sessions) {
     res.status(200).json({ id: employee.id, username: employee.username, role: employee.role });
   });
 
-  router.post("/auth/logout", (req, res) => {
+  router.post("/auth/logout", openToStorekeepers, (req, res) => {
     sessions.end(req.auth!.sessionId);
     res.status(204).end();
   });

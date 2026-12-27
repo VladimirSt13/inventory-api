@@ -19,7 +19,7 @@ describe("GET /auth/me", () => {
 
   beforeEach(async () => {
     db = createTestDb();
-    employeeId = (await createEmployee(db, { username: "Alice", password: "correct horse" })).id;
+    employeeId = (await createEmployee(db, { username: "Alice", password: "correct horse", role: "administrator" })).id;
   });
 
   afterEach(() => {

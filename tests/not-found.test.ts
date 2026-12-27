@@ -23,7 +23,7 @@ describe("unknown route", () => {
   });
 
   it("returns 404 with a JSON error body for a signed-in Employee", async () => {
-    await createEmployee(db, { username: "alice", password: "correct horse" });
+    await createEmployee(db, { username: "alice", password: "correct horse", role: "administrator" });
     const app = createTestApp(db);
     const login = await request(app)
       .post("/auth/login")

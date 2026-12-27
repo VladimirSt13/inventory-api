@@ -45,6 +45,12 @@ export function validateUsername(username: string): void {
   }
 }
 
+export function validateRole(role: string): asserts role is Role {
+  if (role !== "administrator" && role !== "storekeeper") {
+    throw new EmployeeError("Role must be 'administrator' or 'storekeeper'.");
+  }
+}
+
 export function validatePassword(password: string): void {
   // Count code points, not UTF-16 units, so that one emoji is one character.
   if ([...password].length < MIN_PASSWORD_LENGTH) {
@@ -52,13 +58,10 @@ export function validatePassword(password: string): void {
   }
 }
 
-/**
- * Creates an Employee with a permanent password. Until Roles are checked
- * (ticket 08), every Employee gets the Role Administrator.
- */
+/** Creates an Employee with a permanent password. */
 export async function createEmployee(
   db: Db,
-  input: { username: string; password: string },
+  input: { username: string; password: string; role: Role },
 ): Promise<Employee> {
   validateUsername(input.username);
   validatePassword(input.password);
@@ -74,7 +77,7 @@ export async function createEmployee(
       .values({
         username,
         passwordHash,
-        role: "administrator",
+        role: input.role,
         active: true,
         passwordChangeRequired: false,
         createdAt: new Date(),
@@ -107,6 +110,20 @@ function findByUsername(db: Db, username: string) {
 export function findEmployeeById(db: Db, id: number): Employee | undefined {
   const row = db.select().from(employees).where(eq(employees.id, id)).get();
   return row ? toEmployee(row) : undefined;
+}
+
+/** All Employees, Deactivated Employees included, in the order they were created. */
+export function listEmployees(db: Db) {
+  return db
+    .select({
+      id: employees.id,
+      username: employees.username,
+      role: employees.role,
+      active: employees.active,
+    })
+    .from(employees)
+    .orderBy(employees.id)
+    .all();
 }
 
 /**

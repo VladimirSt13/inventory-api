@@ -15,7 +15,7 @@ Inventory API for a small shop. Employees sign in with a username and password; 
 1. Install the dependencies: `npm install`
 2. Copy `.env.example` to `.env` and set `JWT_SECRET` (see [Configuration](#configuration)).
 3. Apply the database migrations: `npm run db:migrate`
-4. Create the first Employee: `npm run employee:create -- <username>`
+4. Create the first Administrator: `npm run employee:create -- <username> --role administrator`
 5. Start the development server: `npm run dev`
 6. Check the server: `curl http://localhost:3000/health`
 
@@ -46,7 +46,7 @@ node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'
 | `npm test`            | Runs the tests once                                |
 | `npm run db:generate` | Generates SQL migrations from `src/db/schema.ts`   |
 | `npm run db:migrate`  | Applies the migrations in `drizzle/` to `DB_FILE`  |
-| `npm run employee:create -- <username>` | Creates an Employee (see below) |
+| `npm run employee:create -- <username> --role <role>` | Creates an Employee (see below) |
 | `npm run employee:deactivate -- <username>` | Deactivates an Employee (see below) |
 
 The server does not apply migrations at startup. Run `npm run db:migrate` yourself.
@@ -54,13 +54,14 @@ The server does not apply migrations at startup. Run `npm run db:migrate` yourse
 ### Create an Employee
 
 ```sh
-npm run employee:create -- alice
+npm run employee:create -- alice --role administrator
 ```
 
-The command asks for the password twice with a hidden prompt, so the password does not stay in the shell history. It creates an Employee with a permanent password and the Role `administrator`. It uses `DB_FILE` from the environment or `.env`.
+The command asks for the password twice with a hidden prompt, so the password does not stay in the shell history. It creates an Employee with a permanent password and the given Role. It uses `DB_FILE` from the environment or `.env`.
 
 - Username: 3 to 32 characters: Latin letters, digits, `.`, `_`, `-`. It is stored in lowercase and must be unique in any letter case.
 - Password: at least 8 characters.
+- `--role`: required; `administrator` or `storekeeper` (see [Roles](#roles)).
 
 The command refuses invalid input with a message and exits with code 1.
 
@@ -93,6 +94,26 @@ Only `GET /health` and `POST /auth/login` work without authentication. Every oth
 - No, invalid or expired access token: `401 {"error":"Unauthorized"}`.
 - Unknown route with a valid access token: `404 {"error":"Not Found"}`.
 - Unexpected errors: `500 {"error":"Internal Server Error"}`.
+
+### Roles
+
+Every Employee has exactly one Role:
+
+- `administrator`: manages other Employees and can use every route.
+- `storekeeper`: works with the goods and can use only the routes that are opened to Storekeepers: `GET /auth/me` and `POST /auth/logout`.
+
+A Storekeeper on a route for Administrators gets `403 {"error":"Forbidden"}`. An unknown route gives `404` for both Roles. The Role is part of the access token, so a change of Role takes effect at the next login or refresh.
+
+**New routes are for Administrators only by default.** Add the router to `protectedRoutes` in `src/app.ts`. To open a route to Storekeepers, put the marker `openToStorekeepers` before its handler:
+
+```ts
+import { openToStorekeepers } from "../auth/authorization.js";
+
+router.get("/items", openToStorekeepers, handler); // both Roles
+router.post("/items", handler); // Administrators only
+```
+
+The rule covers routes (`router.get`, `router.post`, ...). Do not answer requests from `router.use` handlers: they are not checked.
 
 ### `POST /auth/login` with a password
 
@@ -151,6 +172,18 @@ curl -X POST http://localhost:3000/auth/logout -H "Authorization: Bearer <access
 
 Logout does not end access tokens that were already issued. They keep working until they expire, for at most 15 minutes. The client must delete its access token at logout.
 
+### `GET /employees`
+
+Administrator only. Returns all Employees, Deactivated Employees included (`"active": false`).
+
+```sh
+curl http://localhost:3000/employees -H "Authorization: Bearer <accessToken>"
+```
+
+- `200 [{"id": 1, "username": "alice", "role": "administrator", "active": true}]`
+- `401 {"error":"Unauthorized"}`: no, invalid or expired access token.
+- `403 {"error":"Forbidden"}`: the signed-in Employee is a Storekeeper.
+
 ## Project structure
 
 ```
@@ -164,8 +197,10 @@ src/
   sessions/session.ts     Session module: sessions, access and refresh tokens
   auth/middleware.ts      Rejects requests without a valid access token
   auth/login-rate-limiter.ts  Counts failed logins with a password per username
+  auth/authorization.ts   Checks the Role on every route; marker openToStorekeepers
   routes/health.ts        GET /health
   routes/auth.ts          POST /auth/login, GET /auth/me, POST /auth/logout
+  routes/employees.ts     GET /employees
   cli/employee-create.ts  CLI command employee:create
   cli/employee-deactivate.ts  CLI command employee:deactivate
 tests/              Tests; each test file uses an in-memory database

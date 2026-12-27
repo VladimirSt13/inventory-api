@@ -26,7 +26,7 @@ describe("sign-in rate limit", () => {
   beforeEach(async () => {
     db = createTestDb();
     app = createTestApp(db);
-    await createEmployee(db, { username: "alice", password: RIGHT });
+    await createEmployee(db, { username: "alice", password: RIGHT, role: "administrator" });
   });
 
   afterEach(() => {
@@ -106,7 +106,7 @@ describe("sign-in rate limit", () => {
   });
 
   it("does not block other usernames or other app instances", async () => {
-    await createEmployee(db, { username: "bob", password: RIGHT });
+    await createEmployee(db, { username: "bob", password: RIGHT, role: "administrator" });
     await failLogins(app, "alice", 5);
 
     expect((await logIn(app, "bob", RIGHT)).status).toBe(200);
