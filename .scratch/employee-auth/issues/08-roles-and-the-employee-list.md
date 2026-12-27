@@ -1,6 +1,6 @@
 # 08: Roles and the employee list
 
-Status: ready-for-agent
+Status: Done
 
 Spec: `.scratch/employee-auth/spec.md`
 
