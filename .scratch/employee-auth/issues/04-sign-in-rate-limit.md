@@ -1,6 +1,6 @@
 # 04: Sign-in rate limit
 
-Status: ready-for-agent
+Status: Done
 
 Spec: `.scratch/employee-auth/spec.md`
 
