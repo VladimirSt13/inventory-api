@@ -46,8 +46,11 @@ export function createSessions(db: Db, jwtSecret: string) {
   }
 
   return {
-    /** Starts a new session after a sign-in with a password. */
-    async start(employee: Employee): Promise<TokenPair> {
+    /**
+     * Starts a new session after a sign-in with a password. Returns null if the sign-in
+     * is no longer valid: the Employee may have changed since the password was checked.
+     */
+    async start(employee: Employee): Promise<TokenPair | null> {
       const now = new Date();
       // At sign-in the 7-day window is inside the 30-day cap; the cap matters on refresh.
       const expiresAt = new Date(
@@ -55,25 +58,34 @@ export function createSessions(db: Db, jwtSecret: string) {
       );
       const refreshToken = randomBytes(32).toString("base64url");
 
-      const session = db.transaction((tx) => {
-        const s = tx
-          .insert(sessions)
-          .values({ employeeId: employee.id, createdAt: now, expiresAt })
-          .returning()
-          .get();
-        tx.insert(refreshTokens)
-          .values({ sessionId: s.id, tokenHash: hashToken(refreshToken), issuedAt: now })
-          .run();
-        return s;
-      });
+      // "immediate" takes the write lock before the Employee is read, so another process
+      // changes the Employee either before the check or after the session exists. In the
+      // second case endAllSessions finds the session.
+      const result = db.transaction(
+        (tx) => {
+          const current = findEmployeeById(db, employee.id);
+          if (!current?.active) return null;
+          const session = tx
+            .insert(sessions)
+            .values({ employeeId: current.id, createdAt: now, expiresAt })
+            .returning()
+            .get();
+          tx.insert(refreshTokens)
+            .values({ sessionId: session.id, tokenHash: hashToken(refreshToken), issuedAt: now })
+            .run();
+          return { sessionId: session.id, employee: current };
+        },
+        { behavior: "immediate" },
+      );
+      if (!result) return null;
 
-      const access = await issueAccessToken(employee, session.id, now);
+      const access = await issueAccessToken(result.employee, result.sessionId, now);
       return {
         accessToken: access.token,
         accessTokenExpiresAt: access.expiresAt.toISOString(),
         refreshToken,
         refreshTokenExpiresAt: expiresAt.toISOString(),
-        passwordChangeRequired: employee.passwordChangeRequired,
+        passwordChangeRequired: result.employee.passwordChangeRequired,
       };
     },
 

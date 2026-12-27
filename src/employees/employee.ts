@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { employees } from "../db/schema.js";
 import { endAllSessions } from "../sessions/session.js";
@@ -18,6 +18,17 @@ export type Employee = {
 export class EmployeeError extends Error {
   override name = "EmployeeError";
 }
+
+/** The change would leave the shop without an active Administrator. */
+export class LastAdministratorError extends EmployeeError {
+  override name = "LastAdministratorError";
+
+  constructor() {
+    super("The last active Administrator cannot be removed.");
+  }
+}
+
+type Transaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 const USERNAME_PATTERN = /^[A-Za-z0-9._-]{3,32}$/;
 const MIN_PASSWORD_LENGTH = 8;
@@ -150,18 +161,57 @@ export async function verifyCredentials(
 /**
  * Deactivates an Employee and ends all their sessions; the record stays. Access tokens
  * that were already issued stay valid until they expire (ADR 0001). Succeeds also if the
- * Employee is already deactivated.
+ * Employee is already deactivated. Refuses the last active Administrator.
  */
 export function deactivateEmployee(db: Db, username: string): Employee {
-  return db.transaction((tx) => {
-    const row = tx
-      .update(employees)
-      .set({ active: false })
-      .where(eq(employees.username, username.toLowerCase()))
-      .returning()
-      .get();
-    if (!row) throw new EmployeeError(`There is no Employee with the username "${username}".`);
-    endAllSessions(db, row.id);
-    return toEmployee(row);
-  });
+  // "immediate" takes the write lock before the check, so two processes cannot both see
+  // another active Administrator and together deactivate the last two.
+  return db.transaction(
+    (tx) => {
+      const row = findByUsername(db, username);
+      if (!row) throw unknownUsername(username);
+      if (row.active && row.role === "administrator") requireAnotherActiveAdministrator(tx, row.id);
+      tx.update(employees).set({ active: false }).where(eq(employees.id, row.id)).run();
+      endAllSessions(db, row.id);
+      return toEmployee({ ...row, active: false });
+    },
+    { behavior: "immediate" },
+  );
+}
+
+/**
+ * Activates a Deactivated Employee. The password and its temporary state do not change,
+ * and sessions from before the deactivation stay ended. Succeeds also if the Employee is
+ * already active.
+ */
+export function activateEmployee(db: Db, username: string): Employee {
+  const row = db
+    .update(employees)
+    .set({ active: true })
+    .where(eq(employees.username, username.toLowerCase()))
+    .returning()
+    .get();
+  if (!row) throw unknownUsername(username);
+  return toEmployee(row);
+}
+
+function unknownUsername(username: string): EmployeeError {
+  return new EmployeeError(`There is no Employee with the username "${username}".`);
+}
+
+/** Throws if no active Administrator is left without the given Employee. */
+function requireAnotherActiveAdministrator(tx: Transaction, employeeId: number): void {
+  const another = tx
+    .select({ id: employees.id })
+    .from(employees)
+    .where(
+      and(
+        eq(employees.role, "administrator"),
+        eq(employees.active, true),
+        ne(employees.id, employeeId),
+      ),
+    )
+    .limit(1)
+    .get();
+  if (!another) throw new LastAdministratorError();
 }

@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import type { Db } from "../src/db/client.js";
 import {
   createEmployee,
   deactivateEmployee,
   EmployeeError,
+  LastAdministratorError,
   verifyCredentials,
 } from "../src/employees/employee.js";
 import { createTestApp, createTestDb } from "./helpers.js";
@@ -18,6 +19,8 @@ describe("deactivateEmployee", () => {
     db = createTestDb();
     app = createTestApp(db);
     await createEmployee(db, { username: "alice", password: "correct horse", role: "administrator" });
+    // The last active Administrator cannot be deactivated, so there is a second one.
+    await createEmployee(db, { username: "carol", password: "correct horse", role: "administrator" });
   });
 
   afterEach(() => {
@@ -78,11 +81,48 @@ describe("deactivateEmployee", () => {
     expect(() => deactivateEmployee(db, "nobody")).toThrow(EmployeeError);
   });
 
+  it("refuses the last active Administrator, who can still sign in", async () => {
+    // Neither a Deactivated Administrator nor a Storekeeper counts.
+    await createEmployee(db, { username: "dave", password: "correct horse", role: "storekeeper" });
+    deactivateEmployee(db, "carol");
+    const { refreshToken } = (await logIn("alice")).body;
+
+    expect(() => deactivateEmployee(db, "alice")).toThrow(LastAdministratorError);
+
+    expect((await request(app).post("/auth/login").send({ refreshToken })).status).toBe(200);
+    expect((await logIn("alice")).status).toBe(200);
+  });
+
+  it("deactivates a Storekeeper and repeats a deactivation when one Administrator is left", async () => {
+    await createEmployee(db, { username: "dave", password: "correct horse", role: "storekeeper" });
+    deactivateEmployee(db, "carol");
+
+    deactivateEmployee(db, "carol");
+    deactivateEmployee(db, "dave");
+
+    expect((await logIn("dave")).status).toBe(401);
+  });
+
   it("stops a sign-in whose password check is still running", async () => {
     const signIn = verifyCredentials(db, "alice", "correct horse");
 
     deactivateEmployee(db, "alice");
 
     expect(await signIn).toBeNull();
+  });
+
+  it("refuses a sign-in if the Employee is deactivated just before the session starts", async () => {
+    // Another process (the CLI) can commit between the last check of the credentials and
+    // the transaction that creates the session.
+    const transaction = db.transaction.bind(db);
+    vi.spyOn(db, "transaction").mockImplementationOnce((...args) => {
+      deactivateEmployee(db, "alice");
+      return transaction(...args);
+    });
+
+    const res = await logIn("alice");
+
+    expect(res.status).toBe(401);
+    expect(res.body).toEqual({ error: "Invalid credentials" });
   });
 });

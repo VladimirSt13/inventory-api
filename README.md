@@ -77,6 +77,8 @@ Use it for an Employee who left. The command marks the Employee as deactivated a
 - Access tokens that were already issued stay valid until they expire (at most 15 minutes).
 - The record stays, so the username stays taken.
 - The username works in any letter case. For an unknown username, the command prints an error message and exits with code 1.
+- The command refuses to deactivate the last active Administrator with an error message and exits with code 1, so that the shop always has an Employee who can manage the others.
+- To activate the Employee again, use [`POST /employees/:id/activate`](#post-employeesidactivate).
 
 ## API
 
@@ -184,6 +186,34 @@ curl http://localhost:3000/employees -H "Authorization: Bearer <accessToken>"
 - `401 {"error":"Unauthorized"}`: no, invalid or expired access token.
 - `403 {"error":"Forbidden"}`: the signed-in Employee is a Storekeeper.
 
+### `POST /employees/:id/deactivate`
+
+Administrator only. Deactivates an Employee who left and ends all their sessions. The record stays. No body is needed.
+
+```sh
+curl -X POST http://localhost:3000/employees/2/deactivate -H "Authorization: Bearer <accessToken>"
+```
+
+- `204` without a body. The Employee cannot log in, either with the password or with a refresh token. Access tokens that were already issued stay valid until they expire (at most 15 minutes). A repeated call also gives `204`.
+- `404 {"error":"Not Found"}`: no Employee has this id.
+- `409 {"error":"Cannot deactivate self"}`: the id is your own.
+- `409 {"error":"Cannot remove last Administrator"}`: the Employee is the last active Administrator. This can happen only when your own account was deactivated or lost the Role Administrator, and your access token has not expired yet.
+- `401 {"error":"Unauthorized"}`: no, invalid or expired access token.
+- `403 {"error":"Forbidden"}`: the signed-in Employee is a Storekeeper.
+
+### `POST /employees/:id/activate`
+
+Administrator only. Activates a Deactivated Employee who returns. No body is needed.
+
+```sh
+curl -X POST http://localhost:3000/employees/2/activate -H "Authorization: Bearer <accessToken>"
+```
+
+- `204` without a body. The Employee can log in again. The password does not change; a temporary password stays temporary. Sessions from before the deactivation stay ended. For an active Employee the call changes nothing and also gives `204`.
+- `404 {"error":"Not Found"}`: no Employee has this id.
+- `401 {"error":"Unauthorized"}`: no, invalid or expired access token.
+- `403 {"error":"Forbidden"}`: the signed-in Employee is a Storekeeper.
+
 ## Project structure
 
 ```
@@ -200,7 +230,7 @@ src/
   auth/authorization.ts   Checks the Role on every route; marker openToStorekeepers
   routes/health.ts        GET /health
   routes/auth.ts          POST /auth/login, GET /auth/me, POST /auth/logout
-  routes/employees.ts     GET /employees
+  routes/employees.ts     GET /employees, POST /employees/:id/deactivate and /activate
   cli/employee-create.ts  CLI command employee:create
   cli/employee-deactivate.ts  CLI command employee:deactivate
 tests/              Tests; each test file uses an in-memory database
