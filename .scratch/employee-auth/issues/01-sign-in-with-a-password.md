@@ -1,6 +1,6 @@
 # 01: Sign in with a password
 
-Status: ready-for-agent
+Status: Done
 
 Spec: `.scratch/employee-auth/spec.md`
 
