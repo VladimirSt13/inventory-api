@@ -1,6 +1,6 @@
 # 03: Log out
 
-Status: ready-for-agent
+Status: Done
 
 Spec: `.scratch/employee-auth/spec.md`
 
