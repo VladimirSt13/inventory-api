@@ -147,8 +147,7 @@ Common responses for protected routes:
 
 ### Ticket split
 
-- Ticket 01: authentication — Employee table with the Role column, sessions, refresh tokens, login with a password and with a refresh token, logout, me, change-password, temporary-password rule, rate limiter, global middleware, CLI scripts, `JWT_SECRET`. The Role is stored but not checked yet; every Employee created in this ticket gets the Role `administrator`.
-- Ticket 02: Roles — Role check, Administrator-by-default rule, Storekeeper marker, `/employees` endpoints, "at least one active Administrator" rule, `--role` in the CLI.
+The work is split into twelve tickets in the `issues` folder next to this spec, each verifiable with an API request. Tickets 01–07 cover authentication; the Role is stored but not checked, and every Employee created there gets the Role `administrator`. Tickets 08–12 add Roles and the management of Employees through the API.
 
 ## Testing Decisions
 
