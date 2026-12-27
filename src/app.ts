@@ -14,6 +14,15 @@ export type AppConfig = {
   jwtSecret: string;
 };
 
+function canDecode(path: string): boolean {
+  try {
+    decodeURIComponent(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function createApp(db: Db, config: AppConfig) {
   const app = express();
   const sessions = createSessions(db, config.jwtSecret);
@@ -31,6 +40,12 @@ export function createApp(db: Db, config: AppConfig) {
   // Ends with the 404 answer, so a route mounted after it by mistake is never reached.
   const protectedRoutes = Router();
   protectedRoutes.use(authenticate(sessions));
+  // Express answers 400 to a path that it cannot decode, before the Role check. Such a path
+  // names nothing that exists, so it gets the same answer as an unknown route.
+  protectedRoutes.use((req, res, next) => {
+    if (canDecode(req.path)) next();
+    else res.status(404).json({ error: "Not Found" });
+  });
   protectedRoutes.use(authRouter(db, sessions, changePasswordLimiter));
   protectedRoutes.use(employeesRouter(db));
   protectedRoutes.use((_req, res) => {
@@ -44,7 +59,7 @@ export function createApp(db: Db, config: AppConfig) {
 
   const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     // Express gives client errors a 4xx status: a body that is not valid JSON or is too
-    // large, a path that cannot be decoded.
+    // large.
     if (err?.status >= 400 && err?.status < 500) {
       res.status(400).json({ error: "Bad Request" });
       return;

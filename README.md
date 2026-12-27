@@ -12,7 +12,7 @@ Inventory API for a small shop. Employees sign in with a username and password; 
 
 ## Getting started
 
-1. Install the dependencies: `npm install`
+1. Install the dependencies: `npm ci --ignore-scripts`. Without `--ignore-scripts`, npm tries to compile `better-sqlite3` and fails if there is no C++ compiler. The package already contains ready binaries.
 2. Copy `.env.example` to `.env` and set `JWT_SECRET` (see [Configuration](#configuration)).
 3. Apply the database migrations: `npm run db:migrate`
 4. Create the first Administrator: `npm run employee:create -- <username> --role administrator`
@@ -117,8 +117,8 @@ Checks that the server runs and the database answers.
 Only `GET /health` and `POST /auth/login` work without authentication. Every other route needs an access token in the header `Authorization: Bearer <accessToken>`, including routes that do not exist.
 
 - No, invalid or expired access token: `401 {"error":"Unauthorized"}`.
-- Unknown route with a valid access token: `404 {"error":"Not Found"}`.
-- A request that cannot be read, for example a body that is not valid JSON or is over 100 kB, or a path that cannot be decoded: `400 {"error":"Bad Request"}`.
+- Unknown route, or a path that cannot be decoded, with a valid access token: `404 {"error":"Not Found"}`.
+- A request that cannot be read, for example a body that is not valid JSON or is over 100 kB: `400 {"error":"Bad Request"}`.
 - Unexpected errors: `500 {"error":"Internal Server Error"}`.
 
 ### Roles

@@ -41,17 +41,27 @@ describe("requests that Express refuses", () => {
     expect(log).not.toHaveBeenCalled();
   });
 
-  it("returns 400 for a path that cannot be decoded and does not log it", async () => {
-    const authorization = await logIn(app, "alice");
+  it.each([
+    ["an Administrator", "alice"],
+    ["a Storekeeper", "bob"],
+  ])("returns 404 to %s for a path that cannot be decoded and does not log it", async (_who, name) => {
+    await createEmployee(db, { username: "bob", password, role: "storekeeper" });
+    const authorization = await logIn(app, name);
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const res = await request(app)
       .post("/employees/%zz/activate")
       .set("Authorization", authorization);
 
-    expect(res.status).toBe(400);
-    expect(res.body).toEqual({ error: "Bad Request" });
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: "Not Found" });
     expect(log).not.toHaveBeenCalled();
+  });
+
+  it("returns 401 without a token for a path that cannot be decoded", async () => {
+    const res = await request(app).post("/employees/%zz/activate");
+
+    expect(res.status).toBe(401);
   });
 
   it("still returns 500 for an unexpected error and logs it", async () => {
