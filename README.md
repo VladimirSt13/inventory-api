@@ -134,7 +134,7 @@ The rule covers routes (`router.get`, `router.post`, ...). Do not answer request
 
 ### Temporary password
 
-A password that was reset is temporary: the person who set it knows it. The Employee must change it with [`POST /auth/change-password`](#post-authchange-password).
+A password that an Administrator set for a new Employee with [`POST /employees`](#post-employees), or that was reset, is temporary: the person who set it knows it. The Employee must change it with [`POST /auth/change-password`](#post-authchange-password).
 
 - Login with a temporary password works and returns `"passwordChangeRequired": true`.
 - Until the change, only `POST /auth/change-password`, `POST /auth/logout` and `GET /auth/me` work. Any other existing route gives `403 {"error":"Password change required"}`, for both Roles. An unknown route gives `404`.
@@ -230,6 +230,23 @@ curl http://localhost:3000/employees -H "Authorization: Bearer <accessToken>"
 - `401 {"error":"Unauthorized"}`: no, invalid or expired access token.
 - `403 {"error":"Forbidden"}`: the signed-in Employee is a Storekeeper.
 
+### `POST /employees`
+
+Administrator only. Adds an Employee with a [temporary password](#temporary-password). The new Employee must change it after the first login.
+
+```sh
+curl -X POST http://localhost:3000/employees \
+  -H "Authorization: Bearer <accessToken>" \
+  -H "Content-Type: application/json" \
+  -d '{"username":"bob","password":"<temporary password>","role":"storekeeper"}'
+```
+
+- `201 {"id": 2, "username": "bob", "role": "storekeeper", "active": true}`. The username is stored in lowercase.
+- `400 {"error":"Bad Request"}`: the body is not JSON or not exactly `{username, password, role}` with strings, the username is not 3 to 32 characters of Latin letters, digits, `.`, `_` or `-`, the password has fewer than 8 characters, or the Role is not `administrator` or `storekeeper`.
+- `401 {"error":"Unauthorized"}`: no, invalid or expired access token.
+- `403 {"error":"Forbidden"}`: the signed-in Employee is a Storekeeper.
+- `409 {"error":"Username taken"}`: an Employee, active or deactivated, already has this username in any letter case. To let a Deactivated Employee return, use [`POST /employees/:id/activate`](#post-employeesidactivate).
+
 ### `PATCH /employees/:id`
 
 Administrator only. Changes the Role of another Employee.
@@ -318,7 +335,7 @@ src/
   auth/authorization.ts   Checks the Role and the temporary password on every route; markers
   routes/health.ts        GET /health
   routes/auth.ts          POST /auth/login, GET /auth/me, POST /auth/logout, POST /auth/change-password
-  routes/employees.ts     GET /employees, PATCH /employees/:id, POST /employees/:id/deactivate, /activate and /reset-password
+  routes/employees.ts     GET and POST /employees, PATCH /employees/:id, POST /employees/:id/deactivate, /activate and /reset-password
   cli/employee-create.ts  CLI command employee:create
   cli/employee-deactivate.ts  CLI command employee:deactivate
   cli/employee-reset-password.ts  CLI command employee:reset-password

@@ -19,6 +19,15 @@ export class EmployeeError extends Error {
   override name = "EmployeeError";
 }
 
+/** Another Employee, active or deactivated, already has this username. */
+export class UsernameTakenError extends EmployeeError {
+  override name = "UsernameTakenError";
+
+  constructor(username: string) {
+    super(`Username "${username}" is taken.`);
+  }
+}
+
 /** The change would leave no active Administrator. */
 export class LastAdministratorError extends EmployeeError {
   override name = "LastAdministratorError";
@@ -69,7 +78,10 @@ export function validatePassword(password: string): void {
   }
 }
 
-/** Creates an Employee. The password is permanent unless `temporaryPassword` is true. */
+/**
+ * Creates an Employee. The password is permanent unless `temporaryPassword` is true.
+ * Throws UsernameTakenError if the username is taken in any letter case.
+ */
 export async function createEmployee(
   db: Db,
   input: { username: string; password: string; role: Role; temporaryPassword?: boolean },
@@ -78,7 +90,7 @@ export async function createEmployee(
   validatePassword(input.password);
   const username = input.username.toLowerCase();
 
-  const taken = new EmployeeError(`Username "${username}" is taken.`);
+  const taken = new UsernameTakenError(username);
   if (findByUsername(db, username)) throw taken;
 
   const passwordHash = await hashPassword(input.password);
