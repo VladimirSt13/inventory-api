@@ -69,10 +69,10 @@ export function validatePassword(password: string): void {
   }
 }
 
-/** Creates an Employee with a permanent password. */
+/** Creates an Employee. The password is permanent unless `temporaryPassword` is true. */
 export async function createEmployee(
   db: Db,
-  input: { username: string; password: string; role: Role },
+  input: { username: string; password: string; role: Role; temporaryPassword?: boolean },
 ): Promise<Employee> {
   validateUsername(input.username);
   validatePassword(input.password);
@@ -90,7 +90,7 @@ export async function createEmployee(
         passwordHash,
         role: input.role,
         active: true,
-        passwordChangeRequired: false,
+        passwordChangeRequired: input.temporaryPassword ?? false,
         createdAt: new Date(),
       })
       .returning()
@@ -123,6 +123,11 @@ export function findEmployeeById(db: Db, id: number): Employee | undefined {
   return row ? toEmployee(row) : undefined;
 }
 
+export function findEmployeeByUsername(db: Db, username: string): Employee | undefined {
+  const row = findByUsername(db, username);
+  return row ? toEmployee(row) : undefined;
+}
+
 /** All Employees, Deactivated Employees included, in the order they were created. */
 export function listEmployees(db: Db) {
   return db
@@ -138,25 +143,39 @@ export function listEmployees(db: Db) {
 }
 
 /**
- * Returns the Employee if the username and password match, otherwise null.
- * A Deactivated Employee also gets null, after the same password check, so that the
- * response time does not show the difference.
+ * Reads the Employee whose password was verified. Returns null if the Employee has been
+ * deactivated or the password has changed since then.
+ */
+export type VerifiedEmployee = () => Employee | null;
+
+/**
+ * Returns null if the username and password do not match. A Deactivated Employee also gets
+ * null, after the same password check, so that the response time does not show the
+ * difference.
+ *
+ * Otherwise returns a function that reads the Employee. Another process (the CLI) can
+ * change the Employee at any time, so call it in the transaction that starts the session.
  */
 export async function verifyCredentials(
   db: Db,
   username: string,
   password: string,
-): Promise<Employee | null> {
+): Promise<VerifiedEmployee | null> {
   const row = findByUsername(db, username);
   if (!row) {
     await verifyPassword(password, DUMMY_HASH);
     return null;
   }
   if (!(await verifyPassword(password, row.passwordHash))) return null;
-  // Read again: while the password was checked, the Employee may have been deactivated or
-  // the password changed. Both have already ended the sessions, so no new one may start.
-  const current = findByUsername(db, username);
-  return current?.active && current.passwordHash === row.passwordHash ? toEmployee(current) : null;
+  // Deactivation and a change of the password have already ended the sessions, so no new
+  // one may start. The salt makes every hash different, also for the same password.
+  const verified = () => {
+    const current = findByUsername(db, username);
+    return current?.active && current.passwordHash === row.passwordHash
+      ? toEmployee(current)
+      : null;
+  };
+  return verified() && verified;
 }
 
 /**
@@ -166,6 +185,9 @@ export async function verifyCredentials(
  * Hashing is async and a database transaction is not, so the caller runs the returned
  * function inside its transaction. It returns null, and saves nothing, if the password
  * changed after the check.
+ *
+ * Throws EmployeeError if the current password is temporary and the new one is the same:
+ * the person who set a temporary password must not know the one in use.
  */
 export async function prepareOwnPasswordChange(
   db: Db,
@@ -176,6 +198,9 @@ export async function prepareOwnPasswordChange(
   validatePassword(newPassword);
   const row = db.select().from(employees).where(eq(employees.id, employeeId)).get();
   if (!row || !(await verifyPassword(currentPassword, row.passwordHash))) return null;
+  if (row.passwordChangeRequired && newPassword === currentPassword) {
+    throw new EmployeeError("The new password must differ from the temporary password.");
+  }
   const passwordHash = await hashPassword(newPassword);
 
   return () => {
@@ -187,6 +212,34 @@ export async function prepareOwnPasswordChange(
       .get();
     return updated ? toEmployee(updated) : null;
   };
+}
+
+/**
+ * Replaces the password of an Employee with a temporary one and ends all their sessions.
+ * Access tokens that were already issued stay valid until they expire (ADR 0001).
+ * Returns undefined if the id is unknown. A Deactivated Employee stays deactivated.
+ */
+export async function resetPassword(
+  db: Db,
+  employeeId: number,
+  temporaryPassword: string,
+): Promise<Employee | undefined> {
+  validatePassword(temporaryPassword);
+  const passwordHash = await hashPassword(temporaryPassword);
+  return db.transaction(
+    (tx) => {
+      const row = tx
+        .update(employees)
+        .set({ passwordHash, passwordChangeRequired: true })
+        .where(eq(employees.id, employeeId))
+        .returning()
+        .get();
+      if (!row) return undefined;
+      endAllSessions(db, row.id);
+      return toEmployee(row);
+    },
+    { behavior: "immediate" },
+  );
 }
 
 /**

@@ -1,5 +1,5 @@
 import express, { Router } from "express";
-import { openToStorekeepers } from "../auth/authorization.js";
+import { openToStorekeepers, openWithTemporaryPassword } from "../auth/authorization.js";
 import type { LoginRateLimiter } from "../auth/login-rate-limiter.js";
 import type { Db } from "../db/client.js";
 import { EmployeeError, findEmployeeById, verifyCredentials } from "../employees/employee.js";
@@ -68,14 +68,14 @@ export function loginRouter(db: Db, sessions: Sessions, rateLimiter: LoginRateLi
       res.status(429).json({ error: "Too Many Requests" });
       return;
     }
-    const employee = await verifyCredentials(db, body.username, body.password);
+    const verified = await verifyCredentials(db, body.username, body.password);
     // Check again: parallel attempts may have reached the limit during the hashing.
     // The result must stay hidden then, or parallel guesses would get past the limit.
     if (rateLimiter.isBlocked(body.username)) {
       res.status(429).json({ error: "Too Many Requests" });
       return;
     }
-    const pair = employee && (await sessions.start(employee));
+    const pair = verified && (await sessions.start(verified));
     if (!pair) {
       rateLimiter.recordFailure(body.username);
       res.status(401).json({ error: "Invalid credentials" });
@@ -88,11 +88,11 @@ export function loginRouter(db: Db, sessions: Sessions, rateLimiter: LoginRateLi
   return router;
 }
 
-/** Routes for any signed-in Employee. Mount after the authentication middleware. */
+/** Routes for any signed-in Employee, also with a temporary password. Mount after the authentication middleware. */
 export function authRouter(db: Db, sessions: Sessions) {
   const router = Router();
 
-  router.get("/auth/me", openToStorekeepers, (req, res) => {
+  router.get("/auth/me", openToStorekeepers, openWithTemporaryPassword, (req, res) => {
     const employee = findEmployeeById(db, req.auth!.employeeId);
     if (!employee) {
       res.status(401).json({ error: "Unauthorized" });
@@ -101,12 +101,12 @@ export function authRouter(db: Db, sessions: Sessions) {
     res.status(200).json({ id: employee.id, username: employee.username, role: employee.role });
   });
 
-  router.post("/auth/logout", openToStorekeepers, (req, res) => {
+  router.post("/auth/logout", openToStorekeepers, openWithTemporaryPassword, (req, res) => {
     sessions.end(req.auth!.sessionId);
     res.status(204).end();
   });
 
-  router.post("/auth/change-password", openToStorekeepers, async (req, res) => {
+  router.post("/auth/change-password", openToStorekeepers, openWithTemporaryPassword, async (req, res) => {
     const body = parseChangePasswordBody(req.body);
     if (!body) {
       res.status(400).json({ error: "Bad Request" });

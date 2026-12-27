@@ -2,8 +2,7 @@ import type { BinaryLike, ScryptOptions } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import type { Db } from "../src/db/client.js";
-import { employees } from "../src/db/schema.js";
-import { createEmployee } from "../src/employees/employee.js";
+import { createEmployee, resetPassword } from "../src/employees/employee.js";
 import { createTestApp, createTestDb } from "./helpers.js";
 
 type ScryptCallback = (err: Error | null, derivedKey: Buffer) => void;
@@ -72,11 +71,14 @@ function changePassword(
 describe("POST /auth/change-password", () => {
   let db: Db;
   let app: App;
+  let aliceId: number;
 
   beforeEach(async () => {
     db = createTestDb();
     app = createTestApp(db);
-    await createEmployee(db, { username: "alice", password: OLD_PASSWORD, role: "administrator" });
+    aliceId = (
+      await createEmployee(db, { username: "alice", password: OLD_PASSWORD, role: "administrator" })
+    ).id;
   });
 
   afterEach(() => {
@@ -226,8 +228,7 @@ describe("POST /auth/change-password", () => {
   });
 
   it("clears the password change required flag", async () => {
-    // No API sets the flag yet (ticket 06), so the test sets it in the database.
-    db.update(employees).set({ passwordChangeRequired: true }).run();
+    await resetPassword(db, aliceId, OLD_PASSWORD);
     const session = await startSession(app);
 
     const res = await changePassword(app, session.accessToken);
@@ -281,5 +282,21 @@ describe("POST /auth/change-password", () => {
     const res = await login;
     expect(res.status).toBe(401);
     expect(res.body).toEqual({ error: "Invalid credentials" });
+  });
+
+  it("does not overwrite a password reset that finishes during the change", async () => {
+    const { accessToken } = await startSession(app);
+    const held = holdNextHash();
+    const change = changePassword(app, accessToken).then((res) => res);
+    const release = await held;
+
+    await resetPassword(db, aliceId, "temporary one");
+    release();
+
+    expect((await change).status).toBe(401);
+    expect((await logInWithPassword(app, NEW_PASSWORD)).status).toBe(401);
+    const login = await logInWithPassword(app, "temporary one");
+    expect(login.status).toBe(200);
+    expect(login.body.passwordChangeRequired).toBe(true);
   });
 });
