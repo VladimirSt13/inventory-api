@@ -120,6 +120,19 @@ curl http://localhost:3000/auth/me -H "Authorization: Bearer <accessToken>"
 - `200 {"id": 1, "username": "alice", "role": "administrator"}`
 - `401 {"error":"Unauthorized"}`: no, invalid or expired access token.
 
+### `POST /auth/logout`
+
+Ends the session of the access token. No body is needed.
+
+```sh
+curl -X POST http://localhost:3000/auth/logout -H "Authorization: Bearer <accessToken>"
+```
+
+- `204` without a body. The refresh token of this session no longer works: login with it gives `401 {"error":"Invalid refresh token"}`. Other sessions of the same Employee keep working. A repeated logout also gives `204`.
+- `401 {"error":"Unauthorized"}`: no, invalid or expired access token.
+
+Logout does not end access tokens that were already issued. They keep working until they expire, for at most 15 minutes. The client must delete its access token at logout.
+
 ## Project structure
 
 ```
@@ -133,7 +146,7 @@ src/
   sessions/session.ts     Session module: sessions, access and refresh tokens
   auth/middleware.ts      Rejects requests without a valid access token
   routes/health.ts        GET /health
-  routes/auth.ts          POST /auth/login, GET /auth/me
+  routes/auth.ts          POST /auth/login, GET /auth/me, POST /auth/logout
   cli/employee-create.ts  CLI command employee:create
 tests/              Tests; each test file uses an in-memory database
 drizzle/            Generated migrations

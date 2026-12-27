@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { jwtVerify, SignJWT } from "jose";
 import type { Db } from "../db/client.js";
 import { refreshTokens, sessions } from "../db/schema.js";
@@ -128,6 +128,17 @@ export function createSessions(db: Db, jwtSecret: string) {
         refreshTokenExpiresAt: result.expiresAt.toISOString(),
         passwordChangeRequired: result.employee.passwordChangeRequired,
       };
+    },
+
+    /**
+     * Ends a session: its refresh token no longer works. Access tokens that were already
+     * issued stay valid until they expire (ADR 0001). Does nothing if the session has ended.
+     */
+    end(sessionId: number): void {
+      db.update(sessions)
+        .set({ revokedAt: new Date() })
+        .where(and(eq(sessions.id, sessionId), isNull(sessions.revokedAt)))
+        .run();
     },
 
     /** Returns the claims of a valid access token, or null if it is invalid or expired. */

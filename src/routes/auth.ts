@@ -61,7 +61,7 @@ export function loginRouter(db: Db, sessions: Sessions) {
 }
 
 /** Routes for any signed-in Employee. Mount after the authentication middleware. */
-export function authRouter(db: Db) {
+export function authRouter(db: Db, sessions: Sessions) {
   const router = Router();
 
   router.get("/auth/me", (req, res) => {
@@ -71,6 +71,11 @@ export function authRouter(db: Db) {
       return;
     }
     res.status(200).json({ id: employee.id, username: employee.username, role: employee.role });
+  });
+
+  router.post("/auth/logout", (req, res) => {
+    sessions.end(req.auth!.sessionId);
+    res.status(204).end();
   });
 
   return router;
