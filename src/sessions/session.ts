@@ -1,0 +1,107 @@
+import { createHash, randomBytes } from "node:crypto";
+import { jwtVerify, SignJWT } from "jose";
+import type { Db } from "../db/client.js";
+import { refreshTokens, sessions } from "../db/schema.js";
+import type { Employee, Role } from "../employees/employee.js";
+
+const ACCESS_TOKEN_LIFETIME_MS = 15 * 60 * 1000;
+const SESSION_IDLE_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
+const SESSION_MAX_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
+const ALGORITHM = "HS256";
+
+export type TokenPair = {
+  accessToken: string;
+  accessTokenExpiresAt: string;
+  refreshToken: string;
+  refreshTokenExpiresAt: string;
+  passwordChangeRequired: boolean;
+};
+
+/** What a valid access token says about the caller. */
+export type AccessClaims = {
+  employeeId: number;
+  role: Role;
+  sessionId: number;
+  passwordChangeRequired: boolean;
+};
+
+export function createSessions(db: Db, jwtSecret: string) {
+  const key = new TextEncoder().encode(jwtSecret);
+
+  async function issueAccessToken(employee: Employee, sessionId: number, now: Date) {
+    // Whole seconds, because the JWT "exp" claim has no smaller unit.
+    const expSeconds = Math.floor((now.getTime() + ACCESS_TOKEN_LIFETIME_MS) / 1000);
+    const token = await new SignJWT({
+      role: employee.role,
+      sid: sessionId,
+      passwordChangeRequired: employee.passwordChangeRequired,
+    })
+      .setProtectedHeader({ alg: ALGORITHM })
+      .setSubject(String(employee.id))
+      .setIssuedAt(Math.floor(now.getTime() / 1000))
+      .setExpirationTime(expSeconds)
+      .sign(key);
+    return { token, expiresAt: new Date(expSeconds * 1000) };
+  }
+
+  return {
+    /** Starts a new session after a sign-in with a password. */
+    async start(employee: Employee): Promise<TokenPair> {
+      const now = new Date();
+      // At sign-in the 7-day window is inside the 30-day cap; the cap matters on refresh.
+      const expiresAt = new Date(
+        Math.min(now.getTime() + SESSION_IDLE_LIFETIME_MS, now.getTime() + SESSION_MAX_LIFETIME_MS),
+      );
+      const refreshToken = randomBytes(32).toString("base64url");
+
+      const session = db.transaction((tx) => {
+        const s = tx
+          .insert(sessions)
+          .values({ employeeId: employee.id, createdAt: now, expiresAt })
+          .returning()
+          .get();
+        tx.insert(refreshTokens)
+          .values({ sessionId: s.id, tokenHash: hashToken(refreshToken), issuedAt: now })
+          .run();
+        return s;
+      });
+
+      const access = await issueAccessToken(employee, session.id, now);
+      return {
+        accessToken: access.token,
+        accessTokenExpiresAt: access.expiresAt.toISOString(),
+        refreshToken,
+        refreshTokenExpiresAt: expiresAt.toISOString(),
+        passwordChangeRequired: employee.passwordChangeRequired,
+      };
+    },
+
+    /** Returns the claims of a valid access token, or null if it is invalid or expired. */
+    async verifyAccessToken(token: string): Promise<AccessClaims | null> {
+      try {
+        // jose reads the current time from `new Date()`, so fake timers control expiry.
+        const { payload } = await jwtVerify(token, key, { algorithms: [ALGORITHM] });
+        const employeeId = Number(payload.sub);
+        const { role, sid, passwordChangeRequired } = payload;
+        if (
+          !Number.isInteger(employeeId) ||
+          (role !== "administrator" && role !== "storekeeper") ||
+          typeof sid !== "number" ||
+          typeof passwordChangeRequired !== "boolean" ||
+          typeof payload.exp !== "number"
+        ) {
+          return null;
+        }
+        return { employeeId, role, sessionId: sid, passwordChangeRequired };
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+
+export type Sessions = ReturnType<typeof createSessions>;
+
+function hashToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}

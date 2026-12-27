@@ -1,6 +1,6 @@
 # inventory-api
 
-Inventory API for a small shop. This is the project skeleton: it has a database connection, automated tests and a health endpoint. It has no business logic yet.
+Inventory API for a small shop. Employees sign in with a username and password; every route except `GET /health` and `POST /auth/login` needs an access token.
 
 ## Stack
 
@@ -13,19 +13,27 @@ Inventory API for a small shop. This is the project skeleton: it has a database 
 ## Getting started
 
 1. Install the dependencies: `npm install`
-2. Optional: copy `.env.example` to `.env` and change the values.
+2. Copy `.env.example` to `.env` and set `JWT_SECRET` (see [Configuration](#configuration)).
 3. Apply the database migrations: `npm run db:migrate`
-4. Start the development server: `npm run dev`
-5. Check the server: `curl http://localhost:3000/health`
+4. Create the first Employee: `npm run employee:create -- <username>`
+5. Start the development server: `npm run dev`
+6. Check the server: `curl http://localhost:3000/health`
 
 ## Configuration
 
 The server reads these environment variables. If a `.env` file exists, it loads them from that file.
 
-| Variable  | Default                | Meaning                     |
-| --------- | ---------------------- | --------------------------- |
-| `PORT`    | `3000`                 | HTTP port                   |
-| `DB_FILE` | `./data/inventory.db`  | Path to the SQLite database |
+| Variable     | Default               | Meaning                                                  |
+| ------------ | --------------------- | -------------------------------------------------------- |
+| `PORT`       | `3000`                | HTTP port                                                |
+| `DB_FILE`    | `./data/inventory.db` | Path to the SQLite database                              |
+| `JWT_SECRET` | none, required        | Secret that signs access tokens; at least 32 characters  |
+
+The server refuses to start when `JWT_SECRET` is missing or shorter than 32 characters. To make a secret:
+
+```sh
+node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
+```
 
 ## Scripts
 
@@ -38,8 +46,22 @@ The server reads these environment variables. If a `.env` file exists, it loads 
 | `npm test`            | Runs the tests once                                |
 | `npm run db:generate` | Generates SQL migrations from `src/db/schema.ts`   |
 | `npm run db:migrate`  | Applies the migrations in `drizzle/` to `DB_FILE`  |
+| `npm run employee:create -- <username>` | Creates an Employee (see below) |
 
 The server does not apply migrations at startup. Run `npm run db:migrate` yourself.
+
+### Create an Employee
+
+```sh
+npm run employee:create -- alice
+```
+
+The command asks for the password twice with a hidden prompt, so the password does not stay in the shell history. It creates an Employee with a permanent password and the Role `administrator`. It uses `DB_FILE` from the environment or `.env`.
+
+- Username: 3 to 32 characters: Latin letters, digits, `.`, `_`, `-`. It is stored in lowercase and must be unique in any letter case.
+- Password: at least 8 characters.
+
+The command refuses invalid input with a message and exits with code 1.
 
 ## API
 
@@ -50,17 +72,56 @@ Checks that the server runs and the database answers.
 - `200 {"status":"ok"}`: the server and the database work.
 - `503 {"status":"error"}`: the database does not answer.
 
-Unknown routes return `404 {"error":"Not Found"}`. Unexpected errors return `500 {"error":"Internal Server Error"}`.
+### Authentication rule
+
+Only `GET /health` and `POST /auth/login` work without authentication. Every other route needs an access token in the header `Authorization: Bearer <accessToken>`, including routes that do not exist.
+
+- No, invalid or expired access token: `401 {"error":"Unauthorized"}`.
+- Unknown route with a valid access token: `404 {"error":"Not Found"}`.
+- Unexpected errors: `500 {"error":"Internal Server Error"}`.
+
+### `POST /auth/login` with a password
+
+Starts a session. Body: `{"username": "...", "password": "..."}`. The username works in any letter case.
+
+```sh
+curl -X POST http://localhost:3000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"alice","password":"<password>"}'
+```
+
+- `200 {accessToken, accessTokenExpiresAt, refreshToken, refreshTokenExpiresAt, passwordChangeRequired}`. The access token is valid for 15 minutes. The refresh token is valid for 7 days. The times are ISO 8601 strings in UTC.
+- `401 {"error":"Invalid credentials"}`: wrong username or wrong password. The answer is the same for both.
+- `400 {"error":"Bad Request"}`: the body is not JSON, has fields other than `username` and `password`, or a field is not a string.
+
+Login with a refresh token (body `{"refreshToken": "..."}`) is not available yet and always returns `401 {"error":"Invalid refresh token"}`.
+
+### `GET /auth/me`
+
+Returns the id, username and Role of the signed-in Employee.
+
+```sh
+curl http://localhost:3000/auth/me -H "Authorization: Bearer <accessToken>"
+```
+
+- `200 {"id": 1, "username": "alice", "role": "administrator"}`
+- `401 {"error":"Unauthorized"}`: no, invalid or expired access token.
 
 ## Project structure
 
 ```
 src/
-  app.ts            Express app; receives the database as a parameter
-  server.ts         Reads the config, starts the server, shuts it down on SIGINT/SIGTERM
-  db/client.ts      Creates the database connection
-  db/schema.ts      Drizzle table definitions (empty for now)
-  routes/health.ts  GET /health
+  app.ts                  Express app; receives the database and the config (JWT secret)
+  server.ts               Reads the config, starts the server, shuts it down on SIGINT/SIGTERM
+  config.ts               Checks JWT_SECRET
+  db/client.ts            Creates the database connection
+  db/schema.ts            Drizzle table definitions: employees, sessions, refresh tokens
+  employees/              Employee module: username and password rules, password hashing
+  sessions/session.ts     Session module: sessions, access and refresh tokens
+  auth/middleware.ts      Rejects requests without a valid access token
+  routes/health.ts        GET /health
+  routes/auth.ts          POST /auth/login, GET /auth/me
+  cli/employee-create.ts  CLI command employee:create
 tests/              Tests; each test file uses an in-memory database
 drizzle/            Generated migrations
 docs/agents/        Configuration for the agent skills
