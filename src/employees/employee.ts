@@ -19,12 +19,12 @@ export class EmployeeError extends Error {
   override name = "EmployeeError";
 }
 
-/** The change would leave the shop without an active Administrator. */
+/** The change would leave no active Administrator. */
 export class LastAdministratorError extends EmployeeError {
   override name = "LastAdministratorError";
 
   constructor() {
-    super("The last active Administrator cannot be removed.");
+    super("At least one active Administrator must remain.");
   }
 }
 
@@ -159,6 +159,48 @@ export async function verifyCredentials(
 }
 
 /**
+ * Call it in the transaction that takes the Role Administrator or the active state from
+ * an active Administrator. Throws if there is no other active Administrator.
+ */
+function requireAnotherActiveAdministrator(tx: Transaction, employeeId: number): void {
+  const other = tx
+    .select({ id: employees.id })
+    .from(employees)
+    .where(
+      and(
+        eq(employees.role, "administrator"),
+        eq(employees.active, true),
+        ne(employees.id, employeeId),
+      ),
+    )
+    .limit(1)
+    .get();
+  if (!other) throw new LastAdministratorError();
+}
+
+/**
+ * Changes the Role of an Employee. Returns undefined if the id is unknown; throws
+ * LastAdministratorError if no active Administrator would remain. Sessions continue, and
+ * access tokens that were already issued carry the old Role until they expire (ADR 0001).
+ */
+export function changeRole(db: Db, employeeId: number, role: Role): Employee | undefined {
+  // Immediate: takes the write lock before the read, so that no other process (the CLI)
+  // can remove an Administrator between the check and the update.
+  return db.transaction(
+    (tx) => {
+      const current = tx.select().from(employees).where(eq(employees.id, employeeId)).get();
+      if (!current) return undefined;
+      if (current.active && current.role === "administrator" && role !== "administrator") {
+        requireAnotherActiveAdministrator(tx, employeeId);
+      }
+      tx.update(employees).set({ role }).where(eq(employees.id, employeeId)).run();
+      return toEmployee({ ...current, role });
+    },
+    { behavior: "immediate" },
+  );
+}
+
+/**
  * Deactivates an Employee and ends all their sessions; the record stays. Access tokens
  * that were already issued stay valid until they expire (ADR 0001). Succeeds also if the
  * Employee is already deactivated. Refuses the last active Administrator.
@@ -197,21 +239,4 @@ export function activateEmployee(db: Db, username: string): Employee {
 
 function unknownUsername(username: string): EmployeeError {
   return new EmployeeError(`There is no Employee with the username "${username}".`);
-}
-
-/** Throws if no active Administrator is left without the given Employee. */
-function requireAnotherActiveAdministrator(tx: Transaction, employeeId: number): void {
-  const another = tx
-    .select({ id: employees.id })
-    .from(employees)
-    .where(
-      and(
-        eq(employees.role, "administrator"),
-        eq(employees.active, true),
-        ne(employees.id, employeeId),
-      ),
-    )
-    .limit(1)
-    .get();
-  if (!another) throw new LastAdministratorError();
 }
