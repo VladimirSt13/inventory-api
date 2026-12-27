@@ -1,7 +1,9 @@
-import express, { type ErrorRequestHandler } from "express";
+import express, { type ErrorRequestHandler, Router } from "express";
+import { authorizeRoutes } from "./auth/authorization.js";
 import { authenticate } from "./auth/middleware.js";
 import type { Db } from "./db/client.js";
 import { authRouter, loginRouter } from "./routes/auth.js";
+import { employeesRouter } from "./routes/employees.js";
 import { healthRouter } from "./routes/health.js";
 import { createSessions } from "./sessions/session.js";
 
@@ -14,17 +16,22 @@ export function createApp(db: Db, config: AppConfig) {
   const app = express();
   const sessions = createSessions(db, config.jwtSecret);
 
-  // Public routes. Everything mounted after `authenticate` needs an access token.
+  // Public routes. All other routes belong in `protectedRoutes`.
   app.use(healthRouter(db));
   app.use(loginRouter(db, sessions));
 
-  app.use(authenticate(sessions));
-  app.use(express.json());
-  app.use(authRouter(db, sessions));
-
-  app.use((_req, res) => {
+  // Needs an access token, and the Role Administrator unless a route is marked otherwise.
+  // Ends with the 404 answer, so a route mounted after it by mistake is never reached.
+  const protectedRoutes = Router();
+  protectedRoutes.use(authenticate(sessions));
+  protectedRoutes.use(express.json());
+  protectedRoutes.use(authRouter(db, sessions));
+  protectedRoutes.use(employeesRouter(db));
+  protectedRoutes.use((_req, res) => {
     res.status(404).json({ error: "Not Found" });
   });
+  authorizeRoutes(protectedRoutes);
+  app.use(protectedRoutes);
 
   const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     // A body that is not valid JSON is a client error.

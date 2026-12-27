@@ -1,14 +1,19 @@
-// CLI: create an Employee with a permanent password.
-// Usage: npm run employee:create -- <username>
+// CLI: create an Employee with a permanent password and the given Role.
+// Usage: npm run employee:create -- <username> --role administrator|storekeeper
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
+import { parseArgs } from "node:util";
 import { createDb } from "../db/client.js";
 import {
   createEmployee,
   EmployeeError,
   validatePassword,
+  validateRole,
   validateUsername,
 } from "../employees/employee.js";
+
+const USAGE =
+  "Usage: npm run employee:create -- <username> --role administrator|storekeeper";
 
 function fail(message: string): never {
   console.error(message);
@@ -42,15 +47,29 @@ async function askHiddenTwice(first: string, second: string): Promise<[string, s
   }
 }
 
-async function main() {
-  const args = process.argv.slice(2);
-  if (args.length !== 1 || args[0]!.startsWith("-")) {
-    fail("Usage: npm run employee:create -- <username>");
+/** Returns null if the arguments do not have the shape of USAGE. */
+function parseArguments(): { username: string; role: string } | null {
+  try {
+    const { values, positionals } = parseArgs({
+      options: { role: { type: "string" } },
+      allowPositionals: true,
+    });
+    if (positionals.length !== 1 || values.role === undefined) return null;
+    return { username: positionals[0]!, role: values.role };
+  } catch {
+    return null;
   }
-  const username = args[0]!;
+}
+
+async function main() {
+  const args = parseArguments();
+  if (!args) fail(USAGE);
+  const { username } = args;
+  const role: string = args.role;
 
   try {
     validateUsername(username);
+    validateRole(role);
   } catch (err) {
     if (err instanceof EmployeeError) fail(err.message);
     throw err;
@@ -67,7 +86,7 @@ async function main() {
 
   const db = createDb(process.env.DB_FILE ?? "./data/inventory.db");
   try {
-    const employee = await createEmployee(db, { username, password });
+    const employee = await createEmployee(db, { username, password, role });
     console.log(`Created Employee "${employee.username}" (id ${employee.id}, Role ${employee.role}).`);
   } catch (err) {
     if (err instanceof EmployeeError) fail(err.message);

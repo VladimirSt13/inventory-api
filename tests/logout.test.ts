@@ -27,7 +27,7 @@ describe("POST /auth/logout", () => {
 
   beforeEach(async () => {
     db = createTestDb();
-    await createEmployee(db, { username: "alice", password: "correct horse" });
+    await createEmployee(db, { username: "alice", password: "correct horse", role: "administrator" });
   });
 
   afterEach(() => {
