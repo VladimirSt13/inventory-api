@@ -36,13 +36,18 @@ describe("POST /auth/login with a password", () => {
     const res = await request(createTestApp(db))
       .post("/auth/login")
       .send({ username: "alice", password: "correct horse" });
+    const after = Date.now();
 
-    const access = Date.parse(res.body.accessTokenExpiresAt) - before;
-    const refresh = Date.parse(res.body.refreshTokenExpiresAt) - before;
-    expect(access).toBeGreaterThan(14 * 60 * 1000);
-    expect(access).toBeLessThanOrEqual(15 * 60 * 1000);
-    expect(refresh).toBeGreaterThan(7 * 24 * 60 * 60 * 1000 - 60 * 1000);
-    expect(refresh).toBeLessThanOrEqual(7 * 24 * 60 * 60 * 1000 + 60 * 1000);
+    // The tokens are issued at some time between `before` and `after`.
+    const access = Date.parse(res.body.accessTokenExpiresAt);
+    const refresh = Date.parse(res.body.refreshTokenExpiresAt);
+    const minutes15 = 15 * 60 * 1000;
+    const days7 = 7 * 24 * 60 * 60 * 1000;
+    // The access token expires at a whole second, so up to 1 second earlier.
+    expect(access).toBeGreaterThan(before + minutes15 - 1000);
+    expect(access).toBeLessThanOrEqual(after + minutes15);
+    expect(refresh).toBeGreaterThanOrEqual(before + days7);
+    expect(refresh).toBeLessThanOrEqual(after + days7);
   });
 
   it("accepts the username in any letter case", async () => {
