@@ -5,9 +5,11 @@ import {
   changeRole,
   deactivateEmployee,
   type Employee,
+  EmployeeError,
   findEmployeeById,
   LastAdministratorError,
   listEmployees,
+  resetPassword,
   type Role,
 } from "../employees/employee.js";
 
@@ -22,6 +24,13 @@ function parseRoleBody(body: unknown): Role | null {
   if (typeof body !== "object" || body === null || Object.keys(body).length !== 1) return null;
   const { role } = body as Record<string, unknown>;
   return role === "administrator" || role === "storekeeper" ? role : null;
+}
+
+/** The body must be exactly `{password}` with a string. */
+function parsePasswordBody(body: unknown): string | null {
+  if (typeof body !== "object" || body === null || Object.keys(body).length !== 1) return null;
+  const { password } = body as Record<string, unknown>;
+  return typeof password === "string" ? password : null;
 }
 
 /** Management of Employees. No route is marked, so all are for Administrators only. */
@@ -86,6 +95,24 @@ export function employeesRouter(db: Db) {
     const employee = findOr404(req.params.id, res);
     if (!employee) return;
     activateEmployee(db, employee.username);
+    res.status(204).end();
+  });
+
+  router.post("/employees/:id/reset-password", async (req, res) => {
+    const password = parsePasswordBody(req.body);
+    if (password === null) {
+      res.status(400).json({ error: "Bad Request" });
+      return;
+    }
+    const employee = findOr404(req.params.id, res);
+    if (!employee) return;
+    try {
+      await resetPassword(db, employee.id, password);
+    } catch (err) {
+      if (!(err instanceof EmployeeError)) throw err;
+      res.status(400).json({ error: "Bad Request" });
+      return;
+    }
     res.status(204).end();
   });
 
