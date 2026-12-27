@@ -234,18 +234,40 @@ export function changeRole(db: Db, employeeId: number, role: Role): Employee | u
 /**
  * Deactivates an Employee and ends all their sessions; the record stays. Access tokens
  * that were already issued stay valid until they expire (ADR 0001). Succeeds also if the
- * Employee is already deactivated.
+ * Employee is already deactivated. Refuses the last active Administrator.
  */
 export function deactivateEmployee(db: Db, username: string): Employee {
-  return db.transaction((tx) => {
-    const row = tx
-      .update(employees)
-      .set({ active: false })
-      .where(eq(employees.username, username.toLowerCase()))
-      .returning()
-      .get();
-    if (!row) throw new EmployeeError(`There is no Employee with the username "${username}".`);
-    endAllSessions(db, row.id);
-    return toEmployee(row);
-  });
+  // "immediate" takes the write lock before the check, so two processes cannot both see
+  // another active Administrator and together deactivate the last two.
+  return db.transaction(
+    (tx) => {
+      const row = findByUsername(db, username);
+      if (!row) throw unknownUsername(username);
+      if (row.active && row.role === "administrator") requireAnotherActiveAdministrator(tx, row.id);
+      tx.update(employees).set({ active: false }).where(eq(employees.id, row.id)).run();
+      endAllSessions(db, row.id);
+      return toEmployee({ ...row, active: false });
+    },
+    { behavior: "immediate" },
+  );
+}
+
+/**
+ * Activates a Deactivated Employee. The password and its temporary state do not change,
+ * and sessions from before the deactivation stay ended. Succeeds also if the Employee is
+ * already active.
+ */
+export function activateEmployee(db: Db, username: string): Employee {
+  const row = db
+    .update(employees)
+    .set({ active: true })
+    .where(eq(employees.username, username.toLowerCase()))
+    .returning()
+    .get();
+  if (!row) throw unknownUsername(username);
+  return toEmployee(row);
+}
+
+function unknownUsername(username: string): EmployeeError {
+  return new EmployeeError(`There is no Employee with the username "${username}".`);
 }

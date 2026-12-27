@@ -75,13 +75,14 @@ export function loginRouter(db: Db, sessions: Sessions, rateLimiter: LoginRateLi
       res.status(429).json({ error: "Too Many Requests" });
       return;
     }
-    if (!employee) {
+    const pair = employee && (await sessions.start(employee));
+    if (!pair) {
       rateLimiter.recordFailure(body.username);
       res.status(401).json({ error: "Invalid credentials" });
       return;
     }
     rateLimiter.clear(body.username);
-    res.status(200).json(await sessions.start(employee));
+    res.status(200).json(pair);
   });
 
   return router;
