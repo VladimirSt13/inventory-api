@@ -94,7 +94,20 @@ curl -X POST http://localhost:3000/auth/login \
 - `401 {"error":"Invalid credentials"}`: wrong username or wrong password. The answer is the same for both.
 - `400 {"error":"Bad Request"}`: the body is not JSON, has fields other than `username` and `password`, or a field is not a string.
 
-Login with a refresh token (body `{"refreshToken": "..."}`) is not available yet and always returns `401 {"error":"Invalid refresh token"}`.
+### `POST /auth/login` with a refresh token
+
+Continues a session when the access token has expired, without the password. Body: `{"refreshToken": "..."}`.
+
+```sh
+curl -X POST http://localhost:3000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"refreshToken":"<refreshToken>"}'
+```
+
+- `200` with the same fields as login with a password. The response has a new refresh token. The presented refresh token is now used and does not work again. The new access token carries the current Role and "password change required" flag of the Employee.
+- Each refresh moves the session expiry (`refreshTokenExpiresAt`) to 7 days later, but never later than 30 days after the login with a password. After that, sign in with the password again.
+- `401 {"error":"Invalid refresh token"}`: the token is unknown, the session has expired, or the session was revoked.
+- A refresh token that was already used, however many rotations ago, revokes the whole session: the call gives `401 {"error":"Invalid refresh token"}`, and the newest refresh token of that session stops working too. Access tokens that were already issued stay valid until they expire (at most 15 minutes). If two refreshes with the same token arrive at the same time, the second one counts as reuse.
 
 ### `GET /auth/me`
 

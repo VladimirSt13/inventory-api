@@ -40,8 +40,13 @@ export function loginRouter(db: Db, sessions: Sessions) {
       return;
     }
     if (body.kind === "refreshToken") {
-      // Login with a refresh token is ticket 02. Until then no refresh token is valid.
-      res.status(401).json({ error: "Invalid refresh token" });
+      // Not rate-limited: the limit applies only to login with a password.
+      const pair = await sessions.refresh(body.refreshToken);
+      if (!pair) {
+        res.status(401).json({ error: "Invalid refresh token" });
+        return;
+      }
+      res.status(200).json(pair);
       return;
     }
     const employee = await verifyCredentials(db, body.username, body.password);
