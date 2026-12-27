@@ -1,4 +1,5 @@
 import express, { Router } from "express";
+import type { LoginRateLimiter } from "../auth/login-rate-limiter.js";
 import type { Db } from "../db/client.js";
 import { findEmployeeById, verifyCredentials } from "../employees/employee.js";
 import type { Sessions } from "../sessions/session.js";
@@ -30,7 +31,7 @@ function parseLoginBody(body: unknown): LoginBody | null {
 }
 
 /** POST /auth/login: public. */
-export function loginRouter(db: Db, sessions: Sessions) {
+export function loginRouter(db: Db, sessions: Sessions, rateLimiter: LoginRateLimiter) {
   const router = Router();
 
   router.post("/auth/login", express.json(), async (req, res) => {
@@ -49,11 +50,23 @@ export function loginRouter(db: Db, sessions: Sessions) {
       res.status(200).json(pair);
       return;
     }
+    if (rateLimiter.isBlocked(body.username)) {
+      res.status(429).json({ error: "Too Many Requests" });
+      return;
+    }
     const employee = await verifyCredentials(db, body.username, body.password);
+    // Check again: parallel attempts may have reached the limit during the hashing.
+    // The result must stay hidden then, or parallel guesses would get past the limit.
+    if (rateLimiter.isBlocked(body.username)) {
+      res.status(429).json({ error: "Too Many Requests" });
+      return;
+    }
     if (!employee) {
+      rateLimiter.recordFailure(body.username);
       res.status(401).json({ error: "Invalid credentials" });
       return;
     }
+    rateLimiter.clear(body.username);
     res.status(200).json(await sessions.start(employee));
   });
 
