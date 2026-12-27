@@ -128,25 +128,34 @@ export function createSessions(db: Db, jwtSecret: string) {
      */
     async refresh(refreshToken: string): Promise<TokenPair | null> {
       const now = new Date();
-      const result = db.transaction((tx) => {
-        const presented = tx
-          .select()
-          .from(refreshTokens)
-          .where(eq(refreshTokens.tokenHash, hashToken(refreshToken)))
-          .get();
-        if (!presented) return null;
-        const session = tx.select().from(sessions).where(eq(sessions.id, presented.sessionId)).get();
-        if (!session || session.revokedAt || session.expiresAt <= now) return null;
-        if (presented.usedAt) {
-          // A used token is presented again: it may be stolen, so end the whole session.
-          tx.update(sessions).set({ revokedAt: now }).where(eq(sessions.id, session.id)).run();
-          return null;
-        }
-        const employee = findEmployeeById(db, session.employeeId);
-        if (!employee?.active) return null;
+      // Immediate: takes the write lock before the read. A transaction that starts with a
+      // read fails at its first write, without waiting, if another process holds the lock.
+      const result = db.transaction(
+        (tx) => {
+          const presented = tx
+            .select()
+            .from(refreshTokens)
+            .where(eq(refreshTokens.tokenHash, hashToken(refreshToken)))
+            .get();
+          if (!presented) return null;
+          const session = tx
+            .select()
+            .from(sessions)
+            .where(eq(sessions.id, presented.sessionId))
+            .get();
+          if (!session || session.revokedAt || session.expiresAt <= now) return null;
+          if (presented.usedAt) {
+            // A used token is presented again: it may be stolen, so end the whole session.
+            tx.update(sessions).set({ revokedAt: now }).where(eq(sessions.id, session.id)).run();
+            return null;
+          }
+          const employee = findEmployeeById(db, session.employeeId);
+          if (!employee?.active) return null;
 
-        return { sessionId: session.id, employee, ...rotateRefreshToken(session, now) };
-      });
+          return { sessionId: session.id, employee, ...rotateRefreshToken(session, now) };
+        },
+        { behavior: "immediate" },
+      );
       if (!result) return null;
 
       const access = await issueAccessToken(result.employee, result.sessionId, now);

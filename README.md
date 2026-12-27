@@ -340,7 +340,7 @@ src/
   cli/employee-deactivate.ts  CLI command employee:deactivate
   cli/employee-reset-password.ts  CLI command employee:reset-password
   cli/shared.ts           Hidden password prompt and error messages for the CLI commands
-tests/              Tests; each test file uses an in-memory database
+tests/              Tests; they use an in-memory database, or a temporary file to test locks
 drizzle/            Generated migrations
 docs/agents/        Configuration for the agent skills
 ```
