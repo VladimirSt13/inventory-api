@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, ne } from "drizzle-orm";
 import { jwtVerify, SignJWT } from "jose";
 import type { Db } from "../db/client.js";
 import { refreshTokens, sessions } from "../db/schema.js";
@@ -100,7 +100,7 @@ export function createSessions(db: Db, jwtSecret: string) {
           return null;
         }
         const employee = findEmployeeById(db, session.employeeId);
-        if (!employee) return null;
+        if (!employee?.active) return null;
 
         tx.update(refreshTokens)
           .set({ usedAt: now })
@@ -163,6 +163,29 @@ export function createSessions(db: Db, jwtSecret: string) {
       }
     },
   };
+}
+
+/**
+ * Ends all sessions of an Employee, except the one named in the options. Needs no JWT
+ * secret, so the CLI can use it. Access tokens that were already issued stay valid until
+ * they expire (ADR 0001).
+ */
+export function endAllSessions(
+  db: Db,
+  employeeId: number,
+  options: { exceptSessionId?: number } = {},
+): void {
+  const { exceptSessionId } = options;
+  db.update(sessions)
+    .set({ revokedAt: new Date() })
+    .where(
+      and(
+        eq(sessions.employeeId, employeeId),
+        isNull(sessions.revokedAt),
+        exceptSessionId === undefined ? undefined : ne(sessions.id, exceptSessionId),
+      ),
+    )
+    .run();
 }
 
 export type Sessions = ReturnType<typeof createSessions>;

@@ -14,7 +14,8 @@
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "employee:create": "tsx --env-file-if-exists=.env src/cli/employee-create.ts"
+    "employee:create": "tsx --env-file-if-exists=.env src/cli/employee-create.ts",
+    "employee:deactivate": "tsx --env-file-if-exists=.env src/cli/employee-deactivate.ts"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
